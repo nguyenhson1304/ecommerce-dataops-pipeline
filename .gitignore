@@ -1,9 +1,2 @@
+ui.txt
 logs
-
-# Ignore Kafka runtime data and logs
-streaming/kafka1/data/
-streaming/kafka2/data/
-streaming/kafka3/data/
-
-# Or alternatively, a catch-all pattern for any kafka data folder in streaming:
-streaming/kafka*/data/
