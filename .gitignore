@@ -1,2 +1,21 @@
 ui.txt
 logs
+
+# ==========================================
+# TERRAFORM IGNORES
+# ==========================================
+# Ignore local state files (Contains sensitive infrastructure metadata & secrets!)
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+
+# Ignore local Terraform directory containing downloaded provider plugins (like aminueza/minio)
+.terraform/
+
+# Ignore local variables containing plain-text passwords or secret keys
+terraform.tfvars
+*.tfvars.json
+
+# Ignore local plan files or crash logs
+*.tfplan
+crash.log
