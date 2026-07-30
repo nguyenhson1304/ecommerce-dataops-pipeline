@@ -19,3 +19,9 @@ terraform.tfvars
 # Ignore local plan files or crash logs
 *.tfplan
 crash.log
+
+# data
+data/
+
+.ipynb_checkpoints/
+notebooks/

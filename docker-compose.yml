@@ -148,5 +148,35 @@ services:
       - prometheus
     restart: always
 
+  # ==========================================
+  # 6. EXPLORATION (Jupyter)
+  # ==========================================
+  jupyter:
+    image: jupyter/pyspark-notebook:latest
+    container_name: jupyter_notebook
+    ports:
+      - "8888:8888"
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+      - AWS_ACCESS_KEY_ID=admin
+      - AWS_SECRET_ACCESS_KEY=password123
+    volumes:
+      - ./notebooks:/home/jovyan/work
+      - ./data:/home/jovyan/data
+      - ./spark_scripts:/home/jovyan/spark_scripts
+    restart: always
+
+  # ==========================================
+  # 7. QUERY (Trino)
+  # ==========================================
+  trino:
+    image: trinodb/trino:latest
+    container_name: trino_engine
+    ports:
+      - "8082:8080" # Host 8082 -> Trino Web UI / JDBC
+    volumes:
+      - ./config/trino/catalog:/etc/trino/catalog
+    restart: always
+
 volumes:
   minio_data:
