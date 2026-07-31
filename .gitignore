@@ -23,5 +23,9 @@ crash.log
 # data
 data/
 
+# Bỏ qua toàn bộ thư mục notebooks
+notebooks/
+
+# Hoặc bỏ qua tất cả file .ipynb ở bất cứ đâu
+*.ipynb
 .ipynb_checkpoints/
-# notebooks/
