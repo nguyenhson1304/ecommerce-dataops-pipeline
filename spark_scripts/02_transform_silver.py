@@ -1,7 +1,7 @@
 import sys
 import argparse
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, to_timestamp, lpad, lower, trim, regexp_replace
+from pyspark.sql.functions import col, to_timestamp, lpad, lower, trim, regexp_replace, current_timestamp
 from delta.tables import DeltaTable
 
 def create_spark_session() -> SparkSession:
@@ -23,12 +23,21 @@ def create_spark_session() -> SparkSession:
         .getOrCreate()
 
 # ==========================================
-# HELPER FUNCTIONS (Read & Idempotent Upsert)
+# HELPER FUNCTIONS (Option A: Metadata Management & Upsert)
 # ==========================================
 def read_bronze_table(spark: SparkSession, table_name: str):
     """Reads raw Delta Lake table from Bronze layer on MinIO."""
     path = f"s3a://lakehouse/bronze/{table_name}"
     return spark.read.format("delta").load(path)
+
+def prepare_for_silver(df):
+    """
+    Option A: Explicitly strips raw Bronze ingestion metadata 
+    and appends Silver-layer processing metadata.
+    """
+    bronze_meta_cols = ["_ingested_at", "_source_type", "_source_origin", "_source_file"]
+    df_clean = df.drop(*bronze_meta_cols)
+    return df_clean.withColumn("_silver_processed_at", current_timestamp())
 
 def upsert_silver_table(spark: SparkSession, df, table_name: str, primary_keys: list):
     """
@@ -71,7 +80,8 @@ def transform_orders(spark):
     for c in timestamp_cols:
         df_cleaned = df_cleaned.withColumn(c, to_timestamp(col(c)))
         
-    upsert_silver_table(spark, df_cleaned, "orders", primary_keys=["order_id"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "orders", primary_keys=["order_id"])
 
 def transform_order_items(spark):
     print("Transforming Order Items...")
@@ -81,7 +91,8 @@ def transform_order_items(spark):
                    .withColumn("price", col("price").cast("double")) \
                    .withColumn("freight_value", col("freight_value").cast("double"))
                    
-    upsert_silver_table(spark, df_cleaned, "order_items", primary_keys=["order_id", "order_item_id"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "order_items", primary_keys=["order_id", "order_item_id"])
 
 def transform_customers(spark):
     print("Transforming Customers...")
@@ -91,7 +102,8 @@ def transform_customers(spark):
                    .withColumn("customer_city", lower(trim(col("customer_city")))) \
                    .withColumn("customer_state", lower(trim(col("customer_state"))))
                    
-    upsert_silver_table(spark, df_cleaned, "customers", primary_keys=["customer_id"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "customers", primary_keys=["customer_id"])
 
 def transform_geolocation(spark):
     print("Transforming Geolocation...")
@@ -109,7 +121,8 @@ def transform_geolocation(spark):
         .dropDuplicates(["geolocation_zip_code_prefix"])
     )
 
-    upsert_silver_table(spark, df_cleaned, "geolocation", primary_keys=["geolocation_zip_code_prefix"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "geolocation", primary_keys=["geolocation_zip_code_prefix"])
 
 def transform_order_payments(spark):
     print("Transforming Order Payments...")
@@ -126,7 +139,8 @@ def transform_order_payments(spark):
     df_orders = spark.read.format("delta").load("s3a://lakehouse/silver/orders").select("order_id")
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
 
-    upsert_silver_table(spark, df_cleaned, "order_payments", primary_keys=["order_id", "payment_sequential"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "order_payments", primary_keys=["order_id", "payment_sequential"])
 
 def transform_order_reviews(spark):
     print("Transforming Order Reviews...")
@@ -145,7 +159,8 @@ def transform_order_reviews(spark):
     df_orders = spark.read.format("delta").load("s3a://lakehouse/silver/orders").select("order_id")
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
 
-    upsert_silver_table(spark, df_cleaned, "order_reviews", primary_keys=["review_id"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "order_reviews", primary_keys=["review_id"])
 
 def transform_category_translation(spark):
     print("Transforming Category Translations...")
@@ -156,7 +171,8 @@ def transform_category_translation(spark):
     for c in columns_to_clean:
         df_cleaned = df_cleaned.withColumn(c, regexp_replace(col(c), "_", " "))
         
-    upsert_silver_table(spark, df_cleaned, "product_category_translation", primary_keys=["product_category_name"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "product_category_translation", primary_keys=["product_category_name"])
 
 def transform_products(spark):
     print("Transforming Products...")
@@ -167,7 +183,6 @@ def transform_products(spark):
         .withColumn("product_category_name", regexp_replace(col("product_category_name"), "_", " "))
     )
 
-    # FIX: Select only the required business columns to avoid metadata column collisions
     df_translation = (
         spark.read.format("delta")
         .load("s3a://lakehouse/silver/product_category_translation")
@@ -177,7 +192,8 @@ def transform_products(spark):
     df_cleaned = df_cleaned.join(df_translation, on="product_category_name", how="left")
     df_cleaned = df_cleaned.fillna({"product_category_name_english": "unknown"})
 
-    upsert_silver_table(spark, df_cleaned, "products", primary_keys=["product_id"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "products", primary_keys=["product_id"])
 
 def transform_sellers(spark):
     print("Transforming Sellers...")
@@ -187,7 +203,8 @@ def transform_sellers(spark):
                    .withColumn("seller_city", lower(trim(col("seller_city")))) \
                    .withColumn("seller_state", lower(trim(col("seller_state"))))
                    
-    upsert_silver_table(spark, df_cleaned, "sellers", primary_keys=["seller_id"])
+    df_silver = prepare_for_silver(df_cleaned)
+    upsert_silver_table(spark, df_silver, "sellers", primary_keys=["seller_id"])
 
 # ==========================================
 # MAIN EXECUTION ENTRYPOINT
