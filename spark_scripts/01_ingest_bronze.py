@@ -1,94 +1,201 @@
-import sys
-from pyspark.sql import SparkSession
-from pyspark.sql.functions import current_timestamp, lit, sha2, col
+import os
 
-def create_spark_session() -> SparkSession:
-    """Initializes and returns a PySpark session configured for Delta Lake, S3, and Postgres."""
-    return SparkSession.builder \
-        .appName("BronzePolyglotIngestion") \
-        .master("local[*]") \
-        .config("spark.jars.packages", 
-                "io.delta:delta-spark_2.12:3.1.0,"
-                "org.apache.hadoop:hadoop-aws:3.3.4,"
-                "org.postgresql:postgresql:42.6.0") \
-        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension") \
-        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog") \
-        .config("spark.hadoop.fs.s3a.endpoint", "http://minio:9000") \
-        .config("spark.hadoop.fs.s3a.access.key", "admin") \
-        .config("spark.hadoop.fs.s3a.secret.key", "password123") \
-        .config("spark.hadoop.fs.s3a.path.style.access", "true") \
-        .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem") \
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import current_timestamp, lit
+
+# =========================================================
+# SOURCE CONFIG
+# =========================================================
+
+JDBC_URL = "jdbc:postgresql://source_db:5432/olist_db"
+JDBC_USER = "admin"
+JDBC_PASSWORD = "password123"
+
+BRONZE_BASE_PATH = "s3a://lakehouse/bronze"
+
+TABLES = [
+    "customers",
+    "geolocation",
+    "orders",
+    "order_items",
+    "order_payments",
+    "order_reviews",
+    "products",
+    "sellers",
+    "product_category_translation"
+]
+
+TEST_TABLE = os.getenv("BRONZE_TABLE")
+
+if TEST_TABLE:
+    if TEST_TABLE not in TABLES:
+        raise ValueError(f"Unknown table: {TEST_TABLE}")
+    TABLES = [TEST_TABLE]
+
+# =========================================================
+# SPARK SESSION
+# Spark/Delta/MinIO configuration is provided by
+# infrastructure / spark-submit configuration.
+# =========================================================
+
+def get_spark_session():
+    return (
+        SparkSession.builder
+        .appName("OlistBronzeIngestion")
         .getOrCreate()
+    )
+
+
+# =========================================================
+# READ POSTGRESQL
+# =========================================================
+
+def read_postgres_table(spark, table_name):
+    return (
+        spark.read
+        .format("jdbc")
+        .option("url", JDBC_URL)
+        .option("dbtable", f"public.{table_name}")
+        .option("user", JDBC_USER)
+        .option("password", JDBC_PASSWORD)
+        .option("driver", "org.postgresql.Driver")
+        .load()
+    )
+
+
+# =========================================================
+# ADD BRONZE METADATA
+# =========================================================
+
+def add_bronze_metadata(df, table_name):
+    source_origin = (
+        f"postgresql://source_db:5432/"
+        f"olist_db/public/{table_name}"
+    )
+
+    return (
+        df
+        .withColumn("_ingested_at", current_timestamp())
+        .withColumn("_source_origin", lit(source_origin))
+    )
+
+
+# =========================================================
+# WRITE BRONZE DELTA
+# =========================================================
+
+def write_bronze_table(df, table_name):
+    target_path = f"{BRONZE_BASE_PATH}/{table_name}"
+
+    (
+        df.write
+        .format("delta")
+        .mode("overwrite")
+        .option("overwriteSchema", "true")
+        .save(target_path)
+    )
+
+    return target_path
+
+
+# =========================================================
+# MAIN PIPELINE
+# =========================================================
 
 def run_bronze_ingestion():
-    spark = create_spark_session()
+    spark = get_spark_session()
     spark.sparkContext.setLogLevel("WARN")
-    
-    print("Starting Bronze Polyglot Ingestion Pipeline...")
 
-    # Configurations
-    JDBC_URL = "jdbc:postgresql://source_db:5432/olist_db"
-    JDBC_PROPS = {
-        "user": "admin",
-        "password": "password123",
-        "driver": "org.postgresql.Driver"
-    }
+    print("\n==========================================")
+    print(" OLIST POSTGRESQL -> BRONZE INGESTION")
+    print("==========================================")
 
-    bronze_sources = {
-        # CSV Sources
-        "customers": {"type": "csv", "path": "/home/jovyan/data/olist_customers_dataset.csv"},
-        "geolocation": {"type": "csv", "path": "/home/jovyan/data/olist_geolocation_dataset.csv"},
-        "products": {"type": "csv", "path": "/home/jovyan/data/olist_products_dataset.csv"},
-        "sellers": {"type": "csv", "path": "/home/jovyan/data/olist_sellers_dataset.csv"},
-        "product_category_translation": {"type": "csv", "path": "/home/jovyan/data/product_category_name_translation.csv"},
-        
-        # JSON Source
-        "order_reviews": {"type": "json", "path": "/home/jovyan/data/reviews.json"},
-        
-        # JDBC Sources
-        "orders": {"type": "jdbc", "table": "orders"},
-        "order_items": {"type": "jdbc", "table": "order_items"},
-        "order_payments": {"type": "jdbc", "table": "order_payments"}
-    }
+    results = []
 
-    pii_columns_map = {
-        "customers": ["customer_zip_code_prefix"]
-    }
+    try:
+        for table_name in TABLES:
+            print(f"\n[START] {table_name}")
 
-    for table_name, config in bronze_sources.items():
-        print(f"\n--- Processing: {table_name} ({config['type'].upper()}) ---")
-        
-        if config["type"] == "csv":
-            df = spark.read.option("header", "true").option("inferSchema", "true").csv(config["path"])
-            source_origin = config["path"]
-            
-        elif config["type"] == "json":
-            df = spark.read.json(config["path"])
-            source_origin = config["path"]
-            
-        elif config["type"] == "jdbc":
-            df = spark.read.format("jdbc") \
-                .option("url", JDBC_URL) \
-                .option("dbtable", config["table"]) \
-                .option("user", JDBC_PROPS["user"]) \
-                .option("password", JDBC_PROPS["password"]) \
-                .option("driver", JDBC_PROPS["driver"]) \
-                .load()
-            source_origin = f"postgres://{config['table']}"
+            # PostgreSQL -> Spark
+            source_df = read_postgres_table(
+                spark,
+                table_name
+            )
 
-        # Add Ingestion Metadata
-        df = df.withColumn("_ingested_at", current_timestamp()) \
-               .withColumn("_source_type", lit(config["type"])) \
-               .withColumn("_source_origin", lit(source_origin))
+            source_count = source_df.count()
 
-        # Save to MinIO as Delta Lake Table
-        target_path = f"s3a://lakehouse/bronze/{table_name}"
-        df.write.format("delta").mode("overwrite").save(target_path)
-        
-        print(f"Successfully written {table_name} to {target_path} (Row count: {df.count()})\n")
+            print(
+                f"[SOURCE] {table_name}: "
+                f"{source_count} rows"
+            )
 
-    print("\nBronze Ingestion Completed Successfully!")
-    spark.stop()
+            # Add required Bronze metadata
+            bronze_df = add_bronze_metadata(
+                source_df,
+                table_name
+            )
+
+            # Spark -> Delta -> MinIO
+            target_path = write_bronze_table(
+                bronze_df,
+                table_name
+            )
+
+            # Verify data written to Bronze
+            bronze_count = (
+                spark.read
+                .format("delta")
+                .load(target_path)
+                .count()
+            )
+
+            if source_count != bronze_count:
+                raise RuntimeError(
+                    f"Row count mismatch for {table_name}: "
+                    f"source={source_count}, "
+                    f"bronze={bronze_count}"
+                )
+
+            results.append(
+                {
+                    "table": table_name,
+                    "source_rows": source_count,
+                    "bronze_rows": bronze_count,
+                    "path": target_path
+                }
+            )
+
+            print(
+                f"[SUCCESS] {table_name}: "
+                f"{source_count} rows"
+            )
+
+        print("\n==========================================")
+        print(" BRONZE INGESTION SUMMARY")
+        print("==========================================")
+
+        for result in results:
+            print(
+                f"{result['table']:<30}"
+                f"{result['source_rows']:>10} rows"
+                f" -> {result['path']}"
+            )
+
+        print(
+            f"\nCompleted: "
+            f"{len(results)}/{len(TABLES)} tables"
+        )
+
+        print("Bronze ingestion completed successfully.")
+
+    except Exception as error:
+        print("\n[FAILED] Bronze ingestion failed.")
+        print(error)
+        raise
+
+    finally:
+        spark.stop()
+
 
 if __name__ == "__main__":
     run_bronze_ingestion()
