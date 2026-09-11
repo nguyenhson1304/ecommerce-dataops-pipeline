@@ -184,8 +184,10 @@ services:
     ports:
       - "5433:5432" # Host 5433 -> Container 5432 (prevents conflict with Airflow Postgres)
     volumes:
-      - ./config/postgres_source/init.sql:/docker-entrypoint-initdb.d/init.sql
-      - ./data:/data # Mounts local raw CSVs so Postgres can run COPY commands
+      - ./config/postgres_source/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./config/postgres_source/bootstrap_olist.sql:/scripts/bootstrap_olist.sql:ro
+      - ./data:/data:ro
+      - source_db_data:/var/lib/postgresql/data
     restart: always
 
   # ==========================================
@@ -215,3 +217,4 @@ services:
 volumes:
   minio_data:
   pgadmin_data:
+  source_db_data:
