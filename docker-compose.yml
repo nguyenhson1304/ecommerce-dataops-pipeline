@@ -189,9 +189,29 @@ services:
     restart: always
 
   # ==========================================
+  # 9. DATABASE ADMIN (pgAdmin)
+  # ==========================================
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"
+    depends_on:
+      - source_db
+      - postgres
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    restart: always
+
+
+  # ==========================================
   # APACHE KAFKA (Real-Time Message Broker - KRaft Mode)
   # ==========================================
   
 
 volumes:
   minio_data:
+  pgadmin_data:
