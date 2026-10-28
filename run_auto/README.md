@@ -11,7 +11,6 @@ Các script trong thư mục này không dùng để thay thế Airflow. Chúng 
 ```text
 run_auto/
 ├── feed_data.bat       # [FEEDER / LOAD DATA] Nạp giao dịch mô phỏng theo trình tự thời gian vào PostgreSQL
-├── load_data.bat       # [ALIAS] Lệnh gọi nhanh feed_data.bat
 ├── run_bronze.bat      # Ingestion dữ liệu từ PostgreSQL vào Bronze Delta Lake
 ├── run_silver.bat      # Làm sạch kỹ thuật và MERGE INTO vào Silver Delta Lake
 └── README.md
@@ -19,7 +18,7 @@ run_auto/
 
 ---
 
-# feed_data.bat (hoặc load_data.bat)
+# feed_data.bat
 
 `feed_data.bat` là bộ công cụ nạp dữ liệu giao dịch vào PostgreSQL `source_db` theo trình tự thời gian thực tế (Chronological Transaction Feeder).
 

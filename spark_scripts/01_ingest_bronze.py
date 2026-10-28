@@ -3,7 +3,10 @@ import argparse
 
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import current_timestamp, lit, col
-from delta.tables import DeltaTable
+try:
+    from delta.tables import DeltaTable
+except ImportError:
+    DeltaTable = None
 
 # =========================================================
 # SOURCE CONFIG
@@ -133,16 +136,56 @@ def write_bronze_table(spark, df, table_name, batch_id=None):
 # MAIN PIPELINE
 # =========================================================
 
+
+def resolve_batch_id(spark, explicit_batch_id=None):
+    """
+    Tự động xác định Batch ID một cách thông minh:
+    1. Nếu người dùng truyền --batch-id N -> sử dụng đúng N.
+    2. Nếu người dùng không truyền (không biết batch nào):
+       - Tự động kiểm tra PostgreSQL ingestion_batches để lấy batch mới nhất vừa nạp.
+       - Hoặc kiểm tra Bronze orders để tự động tăng batch (max(_batch_id) + 1).
+       - Mặc định là Batch 1 nếu là lần nạp đầu tiên.
+    """
+    if explicit_batch_id is not None:
+        print(f"🎯 [BATCH ID] Sử dụng Batch ID được chỉ định thủ công: {explicit_batch_id}")
+        return int(explicit_batch_id)
+
+    # 1. Thử đọc max batch từ bảng ingestion_batches trong PostgreSQL
+    try:
+        batches_df = read_postgres_table(spark, "ingestion_batches")
+        if "batch_id" in batches_df.columns:
+            max_pg = batches_df.selectExpr("max(batch_id)").collect()[0][0]
+            if max_pg is not None:
+                print(f"ℹ️ [AUTO-BATCH] Tự động phát hiện đợt nạp gần nhất từ PostgreSQL: Batch {max_pg}")
+                return int(max_pg)
+    except Exception:
+        pass
+
+    # 2. Thử đọc max batch từ tầng Bronze orders
+    orders_path = f"{BRONZE_BASE_PATH}/orders"
+    if is_delta_table(spark, orders_path):
+        try:
+            max_bronze = spark.read.format("delta").load(orders_path).selectExpr("max(_batch_id)").collect()[0][0]
+            if max_bronze is not None:
+                next_batch = int(max_bronze) + 1
+                print(f"ℹ️ [AUTO-BATCH] Tầng Bronze đã có đến Batch {max_bronze}. Tự động tăng lên: Batch {next_batch}")
+                return next_batch
+        except Exception:
+            pass
+
+    print("ℹ️ [AUTO-BATCH] Khởi tạo đợt nạp đầu tiên: Batch 1")
+    return 1
+
 def run_bronze_ingestion(batch_id=None, selected_tables=None):
     spark = get_spark_session()
     spark.sparkContext.setLogLevel("WARN")
 
+    effective_batch_id = resolve_batch_id(spark, batch_id)
     tables_to_ingest = selected_tables if selected_tables else ALL_TABLES
 
     print("\n==========================================")
     print(" OLIST POSTGRESQL -> BRONZE INGESTION")
-    if batch_id is not None:
-        print(f" Target Batch ID: {batch_id}")
+    print(f" Target Batch ID: {effective_batch_id}")
     print("==========================================")
 
     results = []
@@ -176,7 +219,7 @@ def run_bronze_ingestion(batch_id=None, selected_tables=None):
             source_df = read_postgres_table(
                 spark,
                 table_name,
-                batch_id=batch_id
+                batch_id=effective_batch_id
             )
 
             source_count = source_df.count()
@@ -190,7 +233,7 @@ def run_bronze_ingestion(batch_id=None, selected_tables=None):
             bronze_df = add_bronze_metadata(
                 source_df,
                 table_name,
-                batch_id=batch_id
+                batch_id=effective_batch_id
             )
 
             # Spark -> Delta -> MinIO
@@ -198,7 +241,7 @@ def run_bronze_ingestion(batch_id=None, selected_tables=None):
                 spark,
                 bronze_df,
                 table_name,
-                batch_id=batch_id
+                batch_id=effective_batch_id
             )
 
             # Verify data written to Bronze for this batch
@@ -207,7 +250,7 @@ def run_bronze_ingestion(batch_id=None, selected_tables=None):
                     spark.read
                     .format("delta")
                     .load(target_path)
-                    .filter(col("_batch_id") == int(batch_id))
+                    .filter(col("_batch_id") == int(effective_batch_id))
                     .count()
                 )
             else:
