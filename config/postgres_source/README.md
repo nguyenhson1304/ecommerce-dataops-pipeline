@@ -4,8 +4,9 @@ Thư mục này dùng để khởi tạo PostgreSQL làm nguồn dữ liệu cho
 
 ## Files
 
-* `init.sql`: tạo 9 bảng Olist trong PostgreSQL.
-* `bootstrap_olist.sql`: load dữ liệu lịch sử từ CSV vào PostgreSQL.
+* `init.sql`: Tạo 9 bảng cấu trúc Olist ban đầu trong PostgreSQL.
+* `bootstrap_olist.sql`: Nạp toàn bộ dữ liệu lịch sử từ các file CSV vào PostgreSQL (Initial Bootstrap).
+* `setup_simulator.sql`: Khởi tạo kho `orders_raw` và các bảng active rỗng phục vụ nạp giao dịch theo dòng thời gian (`feed_data.bat`).
 
 ## Data Flow
 
@@ -29,10 +30,21 @@ docker compose up -d source_db
 
 ## Load Olist Data
 
-Chỉ chạy bootstrap khi database chưa có dữ liệu:
+### 1. Nạp dữ liệu lịch sử ban đầu (Initial Bootstrap)
+Chỉ chạy bootstrap khi database chưa có dữ liệu và muốn nạp toàn bộ một lần từ CSV:
 
 ```powershell
 docker exec -it source_db psql -U admin -d olist_db -f /scripts/bootstrap_olist.sql
+```
+
+### 2. Mô phỏng nạp dữ liệu theo trình tự thời gian (Chronological Feeder)
+Phục vụ kịch bản kiểm thử luồng dữ liệu phát sinh theo ngày/tuần (tương thích `run_auto/feed_data.bat`):
+
+```powershell
+# Chạy bộ nạp tự động (sẽ tự động kích hoạt setup_simulator.sql nếu chưa khởi tạo):
+.\run_auto\feed_data.bat --status     # Xem trạng thái kho
+.\run_auto\feed_data.bat              # Nạp 1 ngày tiếp theo
+.\run_auto\feed_data.bat 2            # Nạp 2 ngày tiếp theo
 ```
 
 ## Check Tables

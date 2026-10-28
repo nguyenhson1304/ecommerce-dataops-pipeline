@@ -254,25 +254,19 @@ README.md
 
 ---
 
-## Current Loading Strategy
+## Loading Strategy
 
-Trong Tuần 1, Bronze sử dụng:
+Bronze Ingestion ho tro 2 co che nap du lieu:
 
-```text
-Full Load
-```
+1. **Full Load (Toan bo du lieu ban dau)**:
+   - Spark doc toan bo du lieu hien co trong PostgreSQL va ghi de vao Delta table (mode overwrite).
+   - Thich hop khi vua bootstrap du lieu lich su tu CSV.
 
-Spark đọc toàn bộ dữ liệu hiện có trong PostgreSQL và ghi lại Bronze table.
-
-Ở các giai đoạn sau, pipeline có thể được mở rộng sang:
-
-```text
-Incremental Load
-Delta MERGE
-Retry
-Backfill
-Airflow Orchestration
-```
+2. **Incremental Batch Ingestion (Nap noi tiep theo dot tu dong)**:
+   - Ket hop voi bo nap `feed_data.bat`. Moi dot don hang moi duoc bom vao PostgreSQL tuong ung voi mot dot nap vao Bronze.
+   - **Tu dong nhan dien Batch ID (Auto-Batch)**: He thong tu dong xac dinh dot nap moi nhat tu PostgreSQL (ingestion_batches) hoac tu dong tang so batch trong Bronze (max(_batch_id) + 1).
+   - **Bo sung metadata kiem toan**: Gan them `_batch_id`, `_ingested_at`, `_source_origin`.
+   - **Dam bao tinh Idempotent**: Chay lai cung mot batch se tu dong don dep ban ghi cu cua batch do truoc khi nap lai.
 
 ---
 
@@ -319,7 +313,29 @@ docker exec source_db pg_isready -U admin -d olist_db
 
 ---
 
+# run_silver.bat
+
+
+`run_silver.bat` dung de thuc thi tang Silver (spark_scripts/02_transform_silver.py):
+- Lam sach ky thuat: chuan hoa kieu du lieu, dinh dang timestamp UTC, trim khoang trang, zip code 5 chu so.
+- Ap dung MERGE INTO Delta Lake dua tren Primary Key (dam bao tinh Idempotent - chong trung lap tuyet doi).
+
+```powershell
+.\run_auto\run_silver.bat
+```
+
+---
+
 ## Related Files
+
+```text
+run_auto/feed_data.bat
+spark_scripts/simulator/feed_transactions.py
+config/postgres_source/setup_simulator.sql
+```
+
+Bo cong cu nap giao dich mo phong theo thoi gian vao PostgreSQL source_db.
+
 
 ```text
 spark_scripts/01_ingest_bronze.py
