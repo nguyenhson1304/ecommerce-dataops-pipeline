@@ -10,20 +10,49 @@ Các script trong thư mục này không dùng để thay thế Airflow. Chúng 
 
 ```text
 run_auto/
-├── run_bronze.bat
+├── feed_data.bat       # [FEEDER / LOAD DATA] Nạp giao dịch mô phỏng theo trình tự thời gian vào PostgreSQL
+├── load_data.bat       # [ALIAS] Lệnh gọi nhanh feed_data.bat
+├── run_bronze.bat      # Ingestion dữ liệu từ PostgreSQL vào Bronze Delta Lake
+├── run_silver.bat      # Làm sạch kỹ thuật và MERGE INTO vào Silver Delta Lake
 └── README.md
 ```
 
-Trong các giai đoạn sau có thể mở rộng thành:
+---
 
-```text
-run_auto/
-├── run_bronze.bat
-├── verify_bronze.bat
-├── run_silver.bat
-├── run_gold.bat
-├── run_pipeline.bat
-└── README.md
+# feed_data.bat (hoặc load_data.bat)
+
+`feed_data.bat` là bộ công cụ nạp dữ liệu giao dịch vào PostgreSQL `source_db` theo trình tự thời gian thực tế (Chronological Transaction Feeder).
+
+### Các lệnh sử dụng:
+
+```powershell
+# 1. Kiểm tra trạng thái và mốc thời gian hiện tại trong DB
+.\run_auto\feed_data.bat --status
+
+# 2. Nạp 1 ngày tiếp theo (Mặc định)
+.\run_auto\feed_data.bat
+
+# 3. Nạp số ngày tùy chọn (Ví dụ: 2 ngày tiếp theo)
+.\run_auto\feed_data.bat 2
+# hoặc:
+.\run_auto\feed_data.bat --days 2
+
+# 4. Nạp theo tuần / theo tháng tiếp theo
+.\run_auto\feed_data.bat --step week
+.\run_auto\feed_data.bat --step month
+
+# 5. Nạp chính xác số lượng đơn hàng tiếp theo
+.\run_auto\feed_data.bat --count 50
+
+# 6. Chạy dòng chảy thời gian liên tục (Real-Time Stream)
+.\run_auto\feed_data.bat --stream
+.\run_auto\feed_data.bat --stream --interval 3
+
+# 7. Thử nghiệm kiểm thử Data Quality (Tiêm lỗi bất thường)
+.\run_auto\feed_data.bat --inject-fault
+
+# 8. Reset database về ban đầu
+.\run_auto\feed_data.bat --reset
 ```
 
 ---
@@ -44,12 +73,27 @@ Apache Spark
         | Add metadata
         | _ingested_at
         | _source_origin
+        | _batch_id
         v
 Delta Lake
         |
         v
 MinIO
 s3a://lakehouse/bronze/
+```
+
+Script hỗ trợ chạy ingestion toàn bộ hoặc theo từng batch cụ thể:
+
+```powershell
+# Ingest toàn bộ dữ liệu hiện có
+.\run_auto\run_bronze.bat
+
+# Ingest theo đợt cụ thể (lưu vết _batch_id)
+.\run_auto\run_bronze.bat --batch-id 1
+
+# Ingest riêng cho từng bảng
+.\run_auto\run_bronze.bat --table orders
+.\run_auto\run_bronze.bat --batch-id 1 --table orders
 ```
 
 Script sẽ thực hiện:
