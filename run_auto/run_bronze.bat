@@ -103,7 +103,7 @@ docker exec spark_master ^
   --conf "spark.hadoop.fs.s3a.path.style.access=true" ^
   --conf "spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem" ^
   --conf "spark.sql.session.timeZone=UTC" ^
-  /opt/spark/spark_scripts/01_ingest_bronze.py
+  /opt/spark/spark_scripts/01_ingest_bronze.py %*
 
 if errorlevel 1 (
     goto ERROR
