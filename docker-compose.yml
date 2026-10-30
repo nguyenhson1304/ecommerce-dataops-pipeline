@@ -184,8 +184,8 @@ services:
     ports:
       - "5433:5432" # Host 5433 -> Container 5432 (prevents conflict with Airflow Postgres)
     volumes:
-      - ./config/postgres_source/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
-      - ./config/postgres_source/bootstrap_olist.sql:/scripts/bootstrap_olist.sql:ro
+      - ./config/postgres_source/01_create_schema.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./config/postgres_source/02_seed_csv_data.sql:/scripts/02_seed_csv_data.sql:ro
       - ./data:/data:ro
       - source_db_data:/var/lib/postgresql/data
     restart: always

@@ -8,5 +8,4 @@ data/
 notebooks/
 
 # Hoặc bỏ qua tất cả file .ipynb ở bất cứ đâu
-*.ipynb
-.ipynb_checkpoints/
+spark_scripts/check_metadata.py

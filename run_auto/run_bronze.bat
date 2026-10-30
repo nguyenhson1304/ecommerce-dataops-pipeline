@@ -95,6 +95,7 @@ docker exec spark_master ^
   --master spark://spark-master:7077 ^
   --conf "spark.jars.ivy=/tmp/spark-ivy" ^
   --packages "io.delta:delta-spark_2.12:3.1.0,org.apache.hadoop:hadoop-aws:3.3.4,org.postgresql:postgresql:42.6.0" ^
+  --repositories "https://repo.maven.apache.org/maven2" ^
   --conf "spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension" ^
   --conf "spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog" ^
   --conf "spark.hadoop.fs.s3a.endpoint=http://minio:9000" ^
@@ -103,7 +104,7 @@ docker exec spark_master ^
   --conf "spark.hadoop.fs.s3a.path.style.access=true" ^
   --conf "spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem" ^
   --conf "spark.sql.session.timeZone=UTC" ^
-  /opt/spark/spark_scripts/01_ingest_bronze.py
+  /opt/spark/spark_scripts/01_ingest_bronze.py %*
 
 if errorlevel 1 (
     goto ERROR
