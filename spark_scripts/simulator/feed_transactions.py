@@ -20,7 +20,7 @@ import sys
 import time
 import argparse
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # Configure UTF-8 encoding for Windows CMD / PowerShell environments
 if hasattr(sys.stdout, "reconfigure"):
@@ -287,14 +287,14 @@ def check_and_setup_simulator(container: str = DEFAULT_CONTAINER):
         res = execute_psql(check_sql, container)
         if res.strip() == "0":
             print("[SIMULATOR] Bang 'orders_raw' chua ton tai. Dang tu dong cau hinh co che nap du lieu...")
-            setup_file = os.path.join(os.path.dirname(__file__), "..", "..", "config", "postgres_source", "setup_simulator.sql")
+            setup_file = os.path.join(os.path.dirname(__file__), "..", "..", "config", "postgres_source", "03_setup_stream_feeder.sql")
             if os.path.exists(setup_file):
                 with open(setup_file, "r", encoding="utf-8") as sf:
                     setup_sql = sf.read()
                 execute_psql(setup_sql, container)
                 print("[SIMULATOR] Da thiet lap xong kho luu tru orders_raw va cac bang active OLTP.")
             else:
-                print("[SIMULATOR] Khong tim thay config/postgres_source/setup_simulator.sql.")
+                print("[SIMULATOR] Khong tim thay config/postgres_source/03_setup_stream_feeder.sql.")
     except Exception:
         pass
 
@@ -309,8 +309,10 @@ def main():
                         help="Exact number of next chronological orders to feed")
     parser.add_argument("--stream", action="store_true",
                         help="Run continuous chronological streaming (advances day-by-day)")
-    parser.add_argument("--interval", type=int, default=5,
+    parser.add_argument("--interval", "-interval", type=int, default=5,
                         help="Seconds between streaming steps (default: 5s)")
+    parser.add_argument("--interval-minutes", "-interval-minutes", "--minutes", "-minutes", "-m", type=float, default=None,
+                        help="Tu dong nap dinh ky moi N phut (vd: -minutes 5 de moi 5 phut nap 1 ngay)")
     parser.add_argument("--inject-fault", action="store_true",
                         help="Inject anomalies to test Data Quality Gate")
     parser.add_argument("--status", action="store_true",
@@ -358,26 +360,42 @@ def main():
         print("===============================================================================\n")
         return
 
-    # Continuous chronological streaming mode
-    if args.stream:
-        print(f"\n🌊 [CHRONOLOGICAL STREAMING] Đang phát dòng dữ liệu tuần tự theo từng ngày lịch sử...")
-        print(f"   Chu kỳ: 1 ngày trong data mỗi {args.interval} giây. Bấm Ctrl + C để dừng bất cứ lúc nào.\n")
+    # Continuous / Scheduled chronological streaming mode
+    if args.stream or args.interval_minutes is not None:
+        if args.interval_minutes is not None:
+            wait_seconds = int(args.interval_minutes * 60)
+            if args.interval_minutes.is_integer():
+                cycle_label = f"{int(args.interval_minutes)} phút"
+            else:
+                cycle_label = f"{args.interval_minutes} phút ({wait_seconds} giây)"
+        else:
+            wait_seconds = args.interval
+            cycle_label = f"{args.interval} giây"
+
+        num_days = args.days if args.days is not None else 1
+        print(f"\n🌊 [TỰ ĐỘNG NẠP ĐỊNH KỲ] Đang bật dòng dữ liệu tuần tự vào PostgreSQL...")
+        print(f"   • Chu kỳ      : Mỗi {cycle_label} tự động nạp {num_days} ngày tiếp theo.")
+        print(f"   • Trình tự    : Bám sát dòng thời gian thực tế lịch sử Olist.")
+        print(f"   • Thao tác    : Bấm Ctrl + C để dừng dòng chảy bất cứ lúc nào.\n")
+
         wave_idx = 1
         try:
             while True:
-                res = feed_chronological(step="day", inject_fault=args.inject_fault)
+                res = feed_chronological(step=args.step, days=num_days, count=args.count, inject_fault=args.inject_fault)
                 if res["fed_orders"] == 0:
                     print("\n🎉 Đã nạp hết toàn bộ 99,441 đơn hàng trong kho lịch sử Olist!")
                     break
 
-                now_str = datetime.now().strftime("%H:%M:%S")
+                now = datetime.now()
+                now_str = now.strftime("%H:%M:%S")
+                next_time_str = (now + timedelta(seconds=wait_seconds)).strftime("%H:%M:%S")
                 fault_msg = " [🚨 ĐÃ TIÊM LỖI QUALITY GATE]" if res["fault_injected"] else ""
-                print(f"[{now_str}] Đợt #{wave_idx:<3} | Ngày {res['date_min'][:10]} | +{res['fed_orders']:>3} đơn ({res['date_min']} -> {res['date_max']}){fault_msg}")
+                print(f"[{now_str}] Đợt #{wave_idx:<3} | Ngày {res['date_min'][:10]} -> {res['date_max'][:10]} | +{res['fed_orders']:>3} đơn ({res['date_min']} -> {res['date_max']}) | Đợt kế tiếp: {next_time_str}{fault_msg}")
 
                 wave_idx += 1
-                time.sleep(args.interval)
+                time.sleep(wait_seconds)
         except KeyboardInterrupt:
-            print("\n\n⏹️ Đã dừng dòng chảy. Dữ liệu mốc thời gian hiện tại đã lưu an toàn tại source_db.")
+            print("\n\n⏹️ Đã dừng luồng nạp tự động. Dữ liệu mốc thời gian hiện tại đã lưu an toàn tại source_db.\n")
             return
 
     # Single Chronological Step Mode
@@ -412,7 +430,7 @@ def main():
 
     print("\n💡 BƯỚC TIẾP THEO:")
     print("  • Kích hoạt chu trình DataOps xử lý:")
-    print("      .\\run_auto\\run_pipeline.bat --no-pause")
+    print("      .\\run_auto\\run_bronze.bat")
     print("===============================================================================\n")
 
 
