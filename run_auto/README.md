@@ -1,4 +1,4 @@
-# Run Automation Scripts
+﻿# Run Automation Scripts
 
 Thư mục `run_auto` chứa các script hỗ trợ chạy nhanh các pipeline và tác vụ vận hành của project mà không cần nhớ các lệnh `spark-submit` dài.
 
@@ -247,8 +247,8 @@ config/postgres_source/
 Bao gồm:
 
 ```text
-init.sql
-bootstrap_olist.sql
+01_create_schema.sql
+02_seed_csv_data.sql
 README.md
 ```
 
@@ -331,7 +331,7 @@ docker exec source_db pg_isready -U admin -d olist_db
 ```text
 run_auto/feed_data.bat
 spark_scripts/simulator/feed_transactions.py
-config/postgres_source/setup_simulator.sql
+config/postgres_source/03_setup_stream_feeder.sql
 ```
 
 Bo cong cu nap giao dich mo phong theo thoi gian vao PostgreSQL source_db.

@@ -51,15 +51,15 @@ def upsert_silver_table(spark: SparkSession, df, table_name: str, primary_keys: 
             ).whenMatchedUpdateAll() \
              .whenNotMatchedInsertAll() \
              .execute()
-            print(f"✅ Upserted (MERGE INTO) into Silver table: {table_name}")
+            print(f"---> Upserted (MERGE INTO) into Silver table: {table_name}")
         except Exception as e:
             # Fallback if there is a schema drift or column resolution mismatch
-            print(f"⚠️ Merge failed ({e}), overwriting schema for {table_name}...")
+            print(f"!!! Merge failed ({e}), overwriting schema for {table_name}...")
             df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(target_path)
-            print(f"✅ Re-initialized Silver table with new schema: {table_name}")
+            print(f"---> Re-initialized Silver table with new schema: {table_name}")
     else:
         df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(target_path)
-        print(f"✅ Initialized & Created Silver table: {table_name}")
+        print(f"---> Initialized & Created Silver table: {table_name}")
 
 # ==========================================
 # TRANSFORMATION FUNCTIONS

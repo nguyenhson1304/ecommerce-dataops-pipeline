@@ -245,7 +245,7 @@ def run_bronze_ingestion(batch_id=None, selected_tables=None):
             )
 
             # Verify data written to Bronze for this batch
-            if batch_id is not None:
+            if effective_batch_id is not None:
                 bronze_count = (
                     spark.read
                     .format("delta")
