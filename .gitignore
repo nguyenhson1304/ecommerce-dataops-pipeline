@@ -28,3 +28,13 @@ notebooks/
 
 # Hoặc bỏ qua tất cả file .ipynb ở bất cứ đâu
 spark_scripts/check_metadata.py
+
+
+# Graphify generated files
+graphify-out/
+
+# Agent configuration
+.agents/
+# Python cache
+__pycache__/
+*.pyc

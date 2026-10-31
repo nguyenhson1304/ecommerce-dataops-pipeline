@@ -1,120 +1,58 @@
-# Spark Scripts
+# Spark Scripts (Tầng Bronze / Đồng)
 
-Thư mục `spark_scripts` chứa các PySpark script xử lý dữ liệu theo kiến trúc Medallion:
+Thư mục `spark_scripts` chứa mã nguồn xử lý dữ liệu của Tầng Bronze (Đồng) trong kiến trúc Medallion Lakehouse:
 
 ```text
-Bronze
-  ↓
-Silver
-  ↓
-Gold
+PostgreSQL Source (olist_db)
+       ↓  (JDBC Stream / High Watermark)
+Bronze Delta Lake (s3a://lakehouse/bronze/)
 ```
 
-## Folder Structure
+> **Lưu ý:** Giai đoạn hiện tại tập trung hoàn thiện và chuẩn hóa **Tầng Bronze (Đồng)**. Các tầng Silver và Gold sẽ được phát triển tiếp ở các giai đoạn sau.
+
+---
+
+## 1. Cấu Trúc Thư Mục
 
 ```text
 spark_scripts/
-├── 01_ingest_bronze.py
-├── 02_transform_silver.py
-├── 03_transform_gold.py
-└── README.md
+├── 01_ingest_bronze.py             # Script chính: Nạp dữ liệu tự động từ PostgreSQL vào Bronze Delta Lake
+├── check_metadata.py               # Script hỗ trợ: Đọc và kiểm tra nhanh metadata tầng Bronze
+├── simulator/
+│   └── feed_transactions.py        # Động cơ mô phỏng dòng thời gian giao dịch thực tế
+└── README.md                       # Tài liệu hướng dẫn
 ```
 
 ---
 
-## 01_ingest_bronze.py
+## 2. Ingestion Tầng Bronze (`01_ingest_bronze.py`)
 
-Đọc dữ liệu từ PostgreSQL qua JDBC và ghi vào Bronze trên MinIO dưới dạng Delta Lake.
+Nạp dữ liệu từ PostgreSQL qua JDBC vào MinIO (Delta Lake) bằng cơ chế **High Watermark tự động**, loại bỏ hoàn toàn tham số `batch_id` thủ công:
 
-```text
-PostgreSQL
-    ↓
-Spark JDBC
-    ↓
-Add metadata
-    ↓
-Bronze Delta
+### Cách chạy:
+```bash
+# 1. Nạp toàn bộ các bảng (tự động nhận biết nạp lần đầu hay nạp tăng trưởng)
+spark-submit ... spark_scripts/01_ingest_bronze.py
+
+# 2. Nạp bảng đơn lẻ
+spark-submit ... spark_scripts/01_ingest_bronze.py --table orders
+
+# 3. Chế độ nạp liên tục (Micro-batch Streaming lặp lại mỗi 10 giây)
+spark-submit ... spark_scripts/01_ingest_bronze.py --continuous --interval 10
 ```
 
-Metadata:
-
-```text
-_ingested_at
-_source_origin
-```
-
-Output:
-
-```text
-s3a://lakehouse/bronze/
-```
-
----
-
-## 02_transform_silver.py
-
-Làm sạch và chuẩn hóa dữ liệu từ Bronze sang Silver.
-
-Các xử lý chính:
-
-```text
-Type Casting
-Data Cleaning
-Deduplication
-Foreign-key filtering
-MERGE / Upsert
-```
-
-Metadata:
-
-```text
-_silver_processed_at
-```
-
-Output:
-
-```text
-s3a://lakehouse/silver/
-```
-
----
-
-## 03_transform_gold.py
-
-Xây dựng Data Warehouse dạng Star Schema từ dữ liệu Silver.
-
-Bao gồm:
-
-```text
-Dimensions
-├── dim_customers
-├── dim_products
-├── dim_sellers
-└── dim_date
-
-Facts
-├── fact_orders
-└── fact_order_items
-```
-
-Các xử lý chính:
-
-```text
-Dimension Modeling
-Fact Modeling
-Aggregation
-Derived Metrics
-Primary Key Validation
-```
-
-Metadata:
-
-```text
-_gold_updated_at
-```
-
-Output:
-
-```text
-s3a://lakehouse/gold/
-```
+### Nguyên Lý Vận Hành:
+1. **High Watermark Tự Động:**
+   - Đọc mốc `order_purchase_timestamp` mới nhất trong Bronze `orders`.
+   - Chỉ kéo các đơn hàng mới hơn mốc này: `WHERE order_purchase_timestamp > '{last_watermark}'`.
+2. **Change Gatekeeper:**
+   - Nếu không có đơn hàng mới từ PostgreSQL, script tự dừng ngay lập tức, không tạo commit rác và tiết kiệm 100% tài nguyên CPU/ổ cứng.
+3. **Chiến Lược Nạp 9 Bảng:**
+   - `orders`: Lọc theo High Watermark.
+   - `order_items`, `order_payments`, `order_reviews`: Lọc theo danh sách `order_id` mới qua Subquery pushdown.
+   - `customers`, `products`, `sellers` (Master Data): Trích xuất thực thể mới phát sinh từ đợt đơn hàng này và ghi Append-Only.
+   - `geolocation`, `product_category_name_translation` (Bảng tĩnh): Chỉ nạp 1 lần ban đầu (Initial Load), tự động bỏ qua ở toàn bộ các lần sau để tránh nhân đôi dữ liệu.
+4. **Metadata:**
+   - `_ingested_at`: Thời điểm nạp vào Lakehouse (UTC).
+   - `_source_origin`: Chuỗi định danh nguồn gốc dữ liệu.
+   - Đã loại bỏ hoàn toàn cột thừa `_batch_id`.
