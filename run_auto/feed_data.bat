@@ -3,55 +3,34 @@ setlocal enabledelayedexpansion
 
 REM ===============================================================================
 REM   BRAZILIAN E-COMMERCE (OLIST) DATA LAKEHOUSE DATAOPS PIPELINE
-REM       Bo Cong Cu Nap Du Lieu Theo Trinh Tu Thoi Gian (Chronological Feeder)
+REM       Bo Cong Cu Mo Phong Nap Du Lieu Theo Thoi Gian (Chronological Feeder)
 REM ===============================================================================
 REM
 REM  [MO TA / DESCRIPTION]
-REM    Day la cong cu mo phong hanh vi khach hang dat hang thuc te tren Olist,
-REM    bom du lieu vao PostgreSQL (source_db) theo TRINH TU THOI GIAN THUC TE
-REM    (order_purchase_timestamp tu nam 2016 den 2018), KHONG dung so luong ngau nhien.
-REM
-REM  [NGUYEN TAC VAN HANH & CHONG TRUNG LAP]
-REM    1. Kho du lieu nguon chua 99,441 don hang lich su (bang orders_raw).
-REM    2. Moi lan chay, Feeder tim moc thoi gian tiep theo chua duoc nap va lay
-REM       chinh xac so luong don hang thuc te ma khach hang da dat trong khoang do.
-REM    3. KHI DA NAP: Khong bao gio bi nap trung lap (WHERE order_id NOT IN ...).
-REM    4. KHI VAO LAKEHOUSE: Silver layer su dung MERGE INTO (Upsert) dua tren Primary
-REM       Key (order_id), dam bao tuyet doi 0% ban ghi du thua (Idempotency).
+REM    Mo phong luong giao dich thuc te cua san TMDT Olist vao PostgreSQL (source_db)
+REM    theo trinh tu thoi gian thuc (order_purchase_timestamp tang dan).
 REM
 REM  [CAC LENH SU DUNG / USAGE INSTRUCTIONS]
-REM
-REM    1. Kiem tra vi tri moc thoi gian va so don hien co:
+REM    1. Kiem tra trang thai timeline va so don hien co:
 REM         .\run_auto\feed_data.bat --status
 REM
-REM    2. Nap theo moc thoi gian tiep theo (Mac dinh: 1 ngay tiep theo):
-REM         .\run_auto\feed_data.bat                     (Nap 1 ngay tiep theo)
-REM         .\run_auto\feed_data.bat --step day          (Nap 1 ngay tiep theo)
-REM         .\run_auto\feed_data.bat --step week         (Nap 1 tuan tiep theo)
-REM         .\run_auto\feed_data.bat --step month        (Nap 1 thang tiep theo)
+REM    2. Nap theo moc thoi gian tiep theo (Mac dinh: 1 ngay):
+REM         .\run_auto\feed_data.bat                (Nap 1 ngay tiep theo)
+REM         .\run_auto\feed_data.bat 2              (Nap 2 ngay tiep theo)
+REM         .\run_auto\feed_data.bat --days 7       (Nap 7 ngay tiep theo)
 REM
-REM    3. Nap so ngay tuy chon:
-REM         .\run_auto\feed_data.bat --days 3            (Nap 3 ngay tiep theo)
-REM         .\run_auto\feed_data.bat --days 7            (Nap 7 ngay tiep theo)
-REM         .\run_auto\feed_data.bat --days 30           (Nap 30 ngay tiep theo)
-REM
-REM    4. Nap chinh xac so luong don hang tiep theo:
+REM    3. Nap theo so luong don hang cu the tiep theo:
 REM         .\run_auto\feed_data.bat --count 50
 REM
-REM    5. Mo phong dong chay lien tuc tu dong theo thoi gian (Real-Time Stream):
+REM    4. Mo phong phat dong du lieu lien tuc (Real-Time Stream):
 REM         .\run_auto\feed_data.bat --stream
 REM         .\run_auto\feed_data.bat --stream --interval 3
-REM         -> Tu dong nap lan luot tung ngay theo dong lich su Olist (Ctrl + C de dung).
 REM
-REM    6. Thu nghiem kiem thu Data Quality Gate (Tiem loi bat thuong):
+REM    5. Kiem thu Data Quality Gate (Tiem du lieu loi):
 REM         .\run_auto\feed_data.bat --inject-fault
-REM         -> Co tinh chen gia tri tien am de Quality Gate bat va dua vao quarantine.
 REM
-REM    7. Reset toan bo database ve 0 de mo phong lai tu dau:
+REM    6. Reset toan bo database ve 0 de mo phong lai tu dau:
 REM         .\run_auto\feed_data.bat --reset
-REM
-REM    8. Xem tro giup:
-REM         .\run_auto\feed_data.bat --help
 REM ===============================================================================
 
 chcp 65001 >nul
@@ -77,14 +56,18 @@ REM ----------------------------------------------------------------------------
 REM 2. Tim trinh thuc thi Python phu hop (.venv hoac System Python)
 REM -------------------------------------------------------------------------------
 set "PYTHON_CMD="
+
 if exist "%~dp0..\.venv\Scripts\python.exe" (
     set "PYTHON_CMD=%~dp0..\.venv\Scripts\python.exe"
-) else if exist "D:\TLCN\ecommerce-dataops-pipeline\.venv\Scripts\python.exe" (
-    set "PYTHON_CMD=D:\TLCN\ecommerce-dataops-pipeline\.venv\Scripts\python.exe"
 ) else (
     where python >nul 2>nul
     if not errorlevel 1 (
         set "PYTHON_CMD=python"
+    ) else (
+        where py >nul 2>nul
+        if not errorlevel 1 (
+            set "PYTHON_CMD=py"
+        )
     )
 )
 
@@ -99,4 +82,16 @@ REM ----------------------------------------------------------------------------
 REM 3. Thuc thi script nap giao dich Python
 REM -------------------------------------------------------------------------------
 "%PYTHON_CMD%" "spark_scripts\simulator\feed_transactions.py" %*
-exit /b %ERRORLEVEL%
+set "FEED_STATUS=%ERRORLEVEL%"
+
+if %FEED_STATUS% EQU 0 (
+    if not "%~1"=="--status" if not "%~1"=="--help" if not "%~1"=="-h" if not "%~1"=="--reset" (
+        echo.
+        echo [GOI Y TIEP THEO]
+        echo De dong bo ngay luong du lieu moi nay vao Bronze Lakehouse:
+        echo   .\run_auto\run_bronze.bat
+        echo.
+    )
+)
+
+exit /b %FEED_STATUS%
