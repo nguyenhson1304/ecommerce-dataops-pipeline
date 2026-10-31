@@ -37,6 +37,17 @@ ALL_TABLES = [
 
 STATIC_TABLES = {"geolocation", "product_category_translation"}
 
+# Định nghĩa Khóa chính (Primary Key / Composite Key) phục vụ khử trùng lặp Idempotent
+TABLE_PRIMARY_KEYS = {
+    "orders": ["order_id"],
+    "order_items": ["order_id", "order_item_id"],
+    "order_payments": ["order_id", "payment_sequential"],
+    "order_reviews": ["review_id", "order_id"],
+    "customers": ["customer_id"],
+    "products": ["product_id"],
+    "sellers": ["seller_id"],
+}
+
 # =========================================================
 # SPARK SESSION
 # =========================================================
@@ -280,6 +291,13 @@ def execute_ingestion_cycle(spark, selected_tables=None):
 
         # 3. Đọc dữ liệu mới từ PostgreSQL
         source_df = read_postgres_table(spark, table_name, last_watermark)
+
+        # 3.1. KHỬ TRÙNG LẶP TOÀN DIỆN (Idempotent Ingestion Protection)
+        # Chỉ nạp các bản ghi có khóa chính chưa từng xuất hiện trong Bronze Delta Lake
+        if is_delta_table(spark, target_path) and table_name in TABLE_PRIMARY_KEYS:
+            pk_cols = TABLE_PRIMARY_KEYS[table_name]
+            existing_keys = spark.read.format("delta").load(target_path).select(pk_cols).distinct()
+            source_df = source_df.join(existing_keys, on=pk_cols, how="left_anti")
 
         # Gắn metadata
         bronze_df = add_bronze_metadata(source_df, table_name)

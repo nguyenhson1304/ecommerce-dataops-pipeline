@@ -19,3 +19,4 @@ graphify-out/
 # Python cache
 __pycache__/
 *.pyc
+*.ipynb
