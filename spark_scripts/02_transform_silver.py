@@ -28,37 +28,35 @@ def prepare_for_silver(df):
     """
     Strips raw Bronze ingestion metadata and appends Silver processing timestamp.
     """
-    bronze_meta_cols = ["_ingested_at", "_source_type", "_source_origin", "_source_file"]
-    df_clean = df.drop(*bronze_meta_cols)
+    bronze_meta_cols = ["_ingested_at", "_source_type", "_source_origin", "_source_file", "_batch_id"]
+    cols_to_drop = [c for c in bronze_meta_cols if c in df.columns]
+    df_clean = df.drop(*cols_to_drop)
     return df_clean.withColumn("_silver_processed_at", current_timestamp())
 
 def upsert_silver_table(spark: SparkSession, df, table_name: str, primary_keys: list):
     """
     Idempotent write into Silver layer via MERGE INTO (Upsert).
-    If target table doesn't exist -> Overwrite / Create.
-    If target table exists -> MERGE on Primary Keys.
+    Ensures input source records are deduplicated by primary keys before MERGE.
     """
     target_path = f"s3a://lakehouse/silver/{table_name}"
     
+    # 1. Universal Deduplication Guardrail: guarantee unique PKs in source batch
+    df_source = df.dropDuplicates(primary_keys)
+
     if DeltaTable.isDeltaTable(spark, target_path):
         target_delta = DeltaTable.forPath(spark, target_path)
         merge_condition = " AND ".join([f"target.{pk} = source.{pk}" for pk in primary_keys])
         
-        try:
-            target_delta.alias("target").merge(
-                df.alias("source"),
-                merge_condition
-            ).whenMatchedUpdateAll() \
-             .whenNotMatchedInsertAll() \
-             .execute()
-            print(f"---> Upserted (MERGE INTO) into Silver table: {table_name}")
-        except Exception as e:
-            # Fallback if there is a schema drift or column resolution mismatch
-            print(f"!!! Merge failed ({e}), overwriting schema for {table_name}...")
-            df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(target_path)
-            print(f"---> Re-initialized Silver table with new schema: {table_name}")
+        # Perform MERGE INTO without blind overwrite fallback
+        target_delta.alias("target").merge(
+            df_source.alias("source"),
+            merge_condition
+        ).whenMatchedUpdateAll() \
+         .whenNotMatchedInsertAll() \
+         .execute()
+        print(f"---> Upserted (MERGE INTO) into Silver table: {table_name}")
     else:
-        df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(target_path)
+        df_source.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(target_path)
         print(f"---> Initialized & Created Silver table: {table_name}")
 
 # ==========================================
@@ -77,6 +75,9 @@ def transform_orders(spark):
     for c in timestamp_cols:
         df_cleaned = df_cleaned.withColumn(c, to_timestamp(col(c)))
         
+    # Deduplicate by primary key (order_id)
+    df_cleaned = df_cleaned.dropDuplicates(["order_id"])
+    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "orders", primary_keys=["order_id"])
 
@@ -87,6 +88,9 @@ def transform_order_items(spark):
     df_cleaned = df.withColumn("shipping_limit_date", to_timestamp(col("shipping_limit_date"))) \
                    .withColumn("price", col("price").cast("double")) \
                    .withColumn("freight_value", col("freight_value").cast("double"))
+    
+    # Deduplicate by composite primary key (order_id, order_item_id)
+    df_cleaned = df_cleaned.dropDuplicates(["order_id", "order_item_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "order_items", primary_keys=["order_id", "order_item_id"])
@@ -98,6 +102,9 @@ def transform_customers(spark):
     df_cleaned = df.withColumn("customer_zip_code_prefix", lpad(col("customer_zip_code_prefix").cast("string"), 5, "0")) \
                    .withColumn("customer_city", lower(trim(col("customer_city")))) \
                    .withColumn("customer_state", lower(trim(col("customer_state"))))
+    
+    # Deduplicate by primary key (customer_id)
+    df_cleaned = df_cleaned.dropDuplicates(["customer_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "customers", primary_keys=["customer_id"])
@@ -115,7 +122,7 @@ def transform_geolocation(spark):
         df_cleaned
         .withColumn("geolocation_city", trim(lower(col("geolocation_city"))))
         .withColumn("geolocation_state", trim(lower(col("geolocation_state"))))
-        .dropDuplicates(["geolocation_zip_code_prefix"])
+        .dropDuplicates(["geolocation_zip_code_prefix"])  # Primary key deduplication
     )
 
     df_silver = prepare_for_silver(df_cleaned)
@@ -135,6 +142,9 @@ def transform_order_payments(spark):
     df_orders = spark.read.format("delta").load("s3a://lakehouse/silver/orders").select("order_id")
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
 
+    # Deduplicate by composite primary key (order_id, payment_sequential)
+    df_cleaned = df_cleaned.dropDuplicates(["order_id", "payment_sequential"])
+
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "order_payments", primary_keys=["order_id", "payment_sequential"])
 
@@ -144,7 +154,7 @@ def transform_order_reviews(spark):
 
     df_cleaned = (
         df.dropna(subset=["review_id", "order_id"])
-        .dropDuplicates(["review_id"])
+        .dropDuplicates(["review_id", "order_id"])  # Primary key deduplication
         .withColumn("review_creation_date", to_timestamp(col("review_creation_date")))
         .withColumn("review_answer_timestamp", to_timestamp(col("review_answer_timestamp")))
         .withColumn("review_score", col("review_score").cast("int"))
@@ -156,7 +166,7 @@ def transform_order_reviews(spark):
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
 
     df_silver = prepare_for_silver(df_cleaned)
-    upsert_silver_table(spark, df_silver, "order_reviews", primary_keys=["review_id"])
+    upsert_silver_table(spark, df_silver, "order_reviews", primary_keys=["review_id", "order_id"])
 
 def transform_category_translation(spark):
     print("\n[START] Silver product_category_translation")
@@ -166,6 +176,9 @@ def transform_category_translation(spark):
     df_cleaned = df
     for c in columns_to_clean:
         df_cleaned = df_cleaned.withColumn(c, regexp_replace(col(c), "_", " "))
+        
+    # Deduplicate by primary key (product_category_name)
+    df_cleaned = df_cleaned.dropDuplicates(["product_category_name"])
         
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "product_category_translation", primary_keys=["product_category_name"])
@@ -188,6 +201,9 @@ def transform_products(spark):
     df_cleaned = df_cleaned.join(df_translation, on="product_category_name", how="left")
     df_cleaned = df_cleaned.fillna({"product_category_name_english": "unknown"})
 
+    # Deduplicate by primary key (product_id)
+    df_cleaned = df_cleaned.dropDuplicates(["product_id"])
+
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "products", primary_keys=["product_id"])
 
@@ -198,6 +214,9 @@ def transform_sellers(spark):
     df_cleaned = df.withColumn("seller_zip_code_prefix", lpad(col("seller_zip_code_prefix").cast("string"), 5, "0")) \
                    .withColumn("seller_city", lower(trim(col("seller_city")))) \
                    .withColumn("seller_state", lower(trim(col("seller_state"))))
+                   
+    # Deduplicate by primary key (seller_id)
+    df_cleaned = df_cleaned.dropDuplicates(["seller_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "sellers", primary_keys=["seller_id"])
