@@ -154,7 +154,7 @@ def transform_order_reviews(spark):
 
     df_cleaned = (
         df.dropna(subset=["review_id", "order_id"])
-        .dropDuplicates(["review_id"])  # Primary key deduplication
+        .dropDuplicates(["review_id", "order_id"])  # Primary key deduplication
         .withColumn("review_creation_date", to_timestamp(col("review_creation_date")))
         .withColumn("review_answer_timestamp", to_timestamp(col("review_answer_timestamp")))
         .withColumn("review_score", col("review_score").cast("int"))
@@ -166,7 +166,7 @@ def transform_order_reviews(spark):
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
 
     df_silver = prepare_for_silver(df_cleaned)
-    upsert_silver_table(spark, df_silver, "order_reviews", primary_keys=["review_id"])
+    upsert_silver_table(spark, df_silver, "order_reviews", primary_keys=["review_id", "order_id"])
 
 def transform_category_translation(spark):
     print("\n[START] Silver product_category_translation")
