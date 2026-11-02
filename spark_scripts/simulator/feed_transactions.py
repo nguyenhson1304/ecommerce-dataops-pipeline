@@ -20,7 +20,7 @@ import sys
 import time
 import argparse
 import subprocess
-from datetime import datetime, timedelta
+from datetime import datetime
 
 # Configure UTF-8 encoding for Windows CMD / PowerShell environments
 if hasattr(sys.stdout, "reconfigure"):
@@ -113,8 +113,7 @@ def get_pipeline_status(container: str = DEFAULT_CONTAINER) -> dict:
 
 
 def feed_chronological(
-    step: str = "day",
-    days: int = None,
+    days: int = 1,
     count: int = None,
     inject_fault: bool = False,
     container: str = DEFAULT_CONTAINER
@@ -144,16 +143,7 @@ def feed_chronological(
         """
         step_label = f"{count} đơn hàng tiếp theo"
     else:
-        # Determine number of days to advance
-        if days is not None and days > 0:
-            num_days = days
-        elif step == "week":
-            num_days = 7
-        elif step == "month":
-            num_days = 30
-        else:
-            num_days = 1
-
+        num_days = days if (days is not None and days > 0) else 1
         step_label = f"{num_days} ngày tiếp theo"
 
         filter_clause = f"""
@@ -275,70 +265,42 @@ def reset_active_tables(container: str = DEFAULT_CONTAINER):
     TRUNCATE TABLE customers;
     TRUNCATE TABLE products;
     TRUNCATE TABLE sellers;
-    TRUNCATE TABLE ingestion_batches;
     """
     execute_psql(sql, container)
 
 
-def check_and_setup_simulator(container: str = DEFAULT_CONTAINER):
-    """Checks if orders_raw exists; if not, automatically sets up simulator tables."""
-    check_sql = "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'orders_raw';"
-    try:
-        res = execute_psql(check_sql, container)
-        if res.strip() == "0":
-            print("[SIMULATOR] Bang 'orders_raw' chua ton tai. Dang tu dong cau hinh co che nap du lieu...")
-            setup_file = os.path.join(os.path.dirname(__file__), "..", "..", "config", "postgres_source", "03_setup_stream_feeder.sql")
-            if os.path.exists(setup_file):
-                with open(setup_file, "r", encoding="utf-8") as sf:
-                    setup_sql = sf.read()
-                execute_psql(setup_sql, container)
-                print("[SIMULATOR] Da thiet lap xong kho luu tru orders_raw va cac bang active OLTP.")
-            else:
-                print("[SIMULATOR] Khong tim thay config/postgres_source/03_setup_stream_feeder.sql.")
-    except Exception:
-        pass
-
-
 def main():
     parser = argparse.ArgumentParser(description="Olist E-Commerce Chronological Transaction Feeder")
-    parser.add_argument("--step", type=str, default="day", choices=["day", "week", "month"],
-                        help="Chronological time step to advance (default: day)")
     parser.add_argument("--days", type=int, default=None,
-                        help="Exact number of calendar days to advance (e.g. 1, 7, 30)")
+                        help="Số ngày lịch sử tiếp theo cần nạp (mặc định: 1 ngày)")
     parser.add_argument("--count", type=int, default=None,
-                        help="Exact number of next chronological orders to feed")
+                        help="Số lượng đơn hàng cụ thể tiếp theo cần nạp")
     parser.add_argument("--stream", action="store_true",
-                        help="Run continuous chronological streaming (advances day-by-day)")
-    parser.add_argument("--interval", "-interval", type=int, default=5,
-                        help="Seconds between streaming steps (default: 5s)")
-    parser.add_argument("--interval-minutes", "-interval-minutes", "--minutes", "-minutes", "-m", type=float, default=None,
-                        help="Tu dong nap dinh ky moi N phut (vd: -minutes 5 de moi 5 phut nap 1 ngay)")
+                        help="Kích hoạt phát dòng dữ liệu liên tục theo từng ngày")
+    parser.add_argument("--interval", type=int, default=5,
+                        help="Khoảng thời gian nghỉ (giây) giữa các lần phát dòng (mặc định: 5s)")
     parser.add_argument("--inject-fault", action="store_true",
-                        help="Inject anomalies to test Data Quality Gate")
+                        help="Tiêm dữ liệu lỗi để kiểm thử Data Quality Gate")
     parser.add_argument("--status", action="store_true",
-                        help="Display current timeline position and row counts")
+                        help="Hiển thị mốc thời gian và số lượng đơn hiện có")
     parser.add_argument("--reset", action="store_true",
-                        help="Reset active tables back to 0")
+                        help="Reset các bảng active về 0 để mô phỏng lại từ đầu")
     parser.add_argument("amount", nargs="?", type=int, default=None,
-                        help="Optional number of days or steps (e.g. --step day 2, or just 2)")
+                        help="Số ngày nạp dạng tham số vị trí (ví dụ: 'feed_data.bat 2')")
 
     args = parser.parse_args()
 
-    # Automatically map positional amount (e.g. '--step day 2' or 'feed_data.bat 2') to days
-    if args.amount is not None and args.days is None and args.count is None:
-        if args.step == "week":
-            args.days = args.amount * 7
-        elif args.step == "month":
-            args.days = args.amount * 30
-        else:
-            args.days = args.amount
+    # Tự động gán số ngày nếu truyền tham số vị trí (ví dụ 'feed_data.bat 2')
+    effective_days = 1
+    if args.amount is not None:
+        effective_days = args.amount
+    elif args.days is not None and args.days > 0:
+        effective_days = args.days
 
     print("===============================================================================")
     print("      BRAZILIAN E-COMMERCE (OLIST) CHRONOLOGICAL DATA FEEDER")
     print("      Nạp Dữ Liệu Theo Trình Tự Thời Gian Thực Tế (Không Ngẫu Nhiên)")
     print("===============================================================================")
-
-    check_and_setup_simulator()
 
     # Status inspection
     if args.status:
@@ -360,49 +322,32 @@ def main():
         print("===============================================================================\n")
         return
 
-    # Continuous / Scheduled chronological streaming mode
-    if args.stream or args.interval_minutes is not None:
-        if args.interval_minutes is not None:
-            wait_seconds = int(args.interval_minutes * 60)
-            if args.interval_minutes.is_integer():
-                cycle_label = f"{int(args.interval_minutes)} phút"
-            else:
-                cycle_label = f"{args.interval_minutes} phút ({wait_seconds} giây)"
-        else:
-            wait_seconds = args.interval
-            cycle_label = f"{args.interval} giây"
-
-        num_days = args.days if args.days is not None else 1
-        print(f"\n🌊 [TỰ ĐỘNG NẠP ĐỊNH KỲ] Đang bật dòng dữ liệu tuần tự vào PostgreSQL...")
-        print(f"   • Chu kỳ      : Mỗi {cycle_label} tự động nạp {num_days} ngày tiếp theo.")
-        print(f"   • Trình tự    : Bám sát dòng thời gian thực tế lịch sử Olist.")
-        print(f"   • Thao tác    : Bấm Ctrl + C để dừng dòng chảy bất cứ lúc nào.\n")
-
+    # Continuous chronological streaming mode
+    if args.stream:
+        print(f"\n🌊 [CHRONOLOGICAL STREAMING] Đang phát dòng dữ liệu tuần tự theo từng ngày lịch sử...")
+        print(f"   Chu kỳ: 1 ngày trong data mỗi {args.interval} giây. Bấm Ctrl + C để dừng bất cứ lúc nào.\n")
         wave_idx = 1
         try:
             while True:
-                res = feed_chronological(step=args.step, days=num_days, count=args.count, inject_fault=args.inject_fault)
+                res = feed_chronological(days=1, inject_fault=args.inject_fault)
                 if res["fed_orders"] == 0:
                     print("\n🎉 Đã nạp hết toàn bộ 99,441 đơn hàng trong kho lịch sử Olist!")
                     break
 
-                now = datetime.now()
-                now_str = now.strftime("%H:%M:%S")
-                next_time_str = (now + timedelta(seconds=wait_seconds)).strftime("%H:%M:%S")
+                now_str = datetime.now().strftime("%H:%M:%S")
                 fault_msg = " [🚨 ĐÃ TIÊM LỖI QUALITY GATE]" if res["fault_injected"] else ""
-                print(f"[{now_str}] Đợt #{wave_idx:<3} | Ngày {res['date_min'][:10]} -> {res['date_max'][:10]} | +{res['fed_orders']:>3} đơn ({res['date_min']} -> {res['date_max']}) | Đợt kế tiếp: {next_time_str}{fault_msg}")
+                print(f"[{now_str}] Đợt #{wave_idx:<3} | Ngày {res['date_min'][:10]} | +{res['fed_orders']:>3} đơn ({res['date_min']} -> {res['date_max']}){fault_msg}")
 
                 wave_idx += 1
-                time.sleep(wait_seconds)
+                time.sleep(args.interval)
         except KeyboardInterrupt:
-            print("\n\n⏹️ Đã dừng luồng nạp tự động. Dữ liệu mốc thời gian hiện tại đã lưu an toàn tại source_db.\n")
+            print("\n\n⏹️ Đã dừng dòng chảy. Dữ liệu mốc thời gian hiện tại đã lưu an toàn tại source_db.")
             return
 
     # Single Chronological Step Mode
     print(f"\n📦 Đang nạp dữ liệu theo trình tự thời gian...")
     res = feed_chronological(
-        step=args.step,
-        days=args.days,
+        days=effective_days,
         count=args.count,
         inject_fault=args.inject_fault
     )
@@ -430,7 +375,7 @@ def main():
 
     print("\n💡 BƯỚC TIẾP THEO:")
     print("  • Kích hoạt chu trình DataOps xử lý:")
-    print("      .\\run_auto\\run_bronze.bat")
+    print("      .\\run_auto\\run_pipeline.bat --no-pause")
     print("===============================================================================\n")
 
 

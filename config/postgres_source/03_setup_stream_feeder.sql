@@ -2,26 +2,11 @@
 -- OLIST DATA REPLAY SIMULATOR SETUP
 -- Phân loại:
 -- A. Static Reference (nạp 1 lần): geolocation, product_category_translation
--- B. Dynamic/Incremental (nạp theo từng batch đơn hàng):
+-- B. Dynamic/Incremental (nạp theo dòng thời gian thực tế):
 --    customers, sellers, products, orders, order_items, order_payments, order_reviews
 -- =========================================================
 
--- 1. Reset / Tạo bảng theo dõi batch
-DROP TABLE IF EXISTS ingestion_batches;
-CREATE TABLE ingestion_batches (
-    batch_id INT PRIMARY KEY,
-    batch_name VARCHAR(50) NOT NULL,
-    date_from TIMESTAMP NOT NULL,
-    date_to TIMESTAMP NOT NULL,
-    orders_count INT DEFAULT 0,
-    customers_count INT DEFAULT 0,
-    products_count INT DEFAULT 0,
-    sellers_count INT DEFAULT 0,
-    faults_injected INT DEFAULT 0,
-    loaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- 2. Đổi tên các bảng gốc sang _raw nếu chưa đổi
+-- 1. Đổi tên các bảng gốc sang _raw làm kho lưu trữ lịch sử
 DO $$
 BEGIN
     -- Nhóm bảng Transactional
@@ -50,7 +35,7 @@ BEGIN
     END IF;
 END $$;
 
--- 3. Tạo lại các bảng hoạt động rỗng (Active OLTP tables)
+-- 2. Tạo lại các bảng hoạt động rỗng (Active OLTP tables)
 DROP TABLE IF EXISTS orders;
 DROP TABLE IF EXISTS order_items;
 DROP TABLE IF EXISTS order_payments;
