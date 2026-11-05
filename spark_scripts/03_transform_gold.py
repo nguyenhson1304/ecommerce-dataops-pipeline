@@ -218,8 +218,8 @@ def transform_dim_date(spark):
     df = spark.sql("""
         SELECT explode(
             sequence(
-                to_date('2015-01-01'),
-                to_date('2020-12-31'),
+                to_date('2016-01-01'),
+                to_date('2018-12-31'),
                 interval 1 day
             )
         ) AS full_date
