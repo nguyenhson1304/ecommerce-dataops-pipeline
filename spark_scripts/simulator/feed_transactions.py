@@ -10,7 +10,7 @@ Features:
    - Monthly: --step month
    - Exact count: --count N
 2. Real-Time Timeline Streaming: --stream (replays timeline day-by-day)
-3. Quality Gate Testing: --inject-fault (injects anomalies to test DQ Gate)
+3. Quality Gate Chaos Testing: --inject-fault (ngẫu nhiên tiêm dữ liệu lỗi để thử thách DQ Gate)
 4. State & Timeline Inspection: --status
 5. Environment Reset: --reset
 """
@@ -18,6 +18,7 @@ Features:
 import os
 import sys
 import time
+import random
 import argparse
 import subprocess
 from datetime import datetime
@@ -33,6 +34,84 @@ if hasattr(sys.stdout, "reconfigure"):
 DEFAULT_CONTAINER = "source_db"
 DEFAULT_DB_USER = "admin"
 DEFAULT_DB_NAME = "olist_db"
+
+# ==========================================
+# CHAOS FAULT CATALOG (DAMA-DMBOK QUALITY GATES)
+# ==========================================
+CHAOS_FAULTS = {
+    "payment": {
+        "id": "NEGATIVE_PAYMENT",
+        "name": "Giá trị thanh toán âm (payment_value = -150.00)",
+        "target_table": "order_payments",
+        "target_col": "payment_value",
+        "rule_violated": "expect_column_values_to_be_between (min_value >= 0.0)",
+        "sql": """
+        UPDATE order_payments 
+        SET payment_value = -150.00 
+        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
+        """
+    },
+    "price": {
+        "id": "NEGATIVE_PRICE",
+        "name": "Giá bán sản phẩm âm (price = -99.99)",
+        "target_table": "order_items",
+        "target_col": "price",
+        "rule_violated": "expect_column_values_to_be_between (min_value >= 0.01)",
+        "sql": """
+        UPDATE order_items 
+        SET price = -99.99 
+        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
+        """
+    },
+    "status": {
+        "id": "INVALID_ORDER_STATUS",
+        "name": "Trạng thái đơn hàng không hợp lệ (order_status = 'fraud_detected')",
+        "target_table": "orders",
+        "target_col": "order_status",
+        "rule_violated": "expect_column_values_to_be_in_set",
+        "sql": """
+        UPDATE orders 
+        SET order_status = 'fraud_detected' 
+        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
+        """
+    },
+    "review": {
+        "id": "OUT_OF_BOUNDS_REVIEW",
+        "name": "Điểm review vượt khung 1-5 sao (review_score = 10)",
+        "target_table": "order_reviews",
+        "target_col": "review_score",
+        "rule_violated": "expect_column_values_to_be_between (min=1, max=5)",
+        "sql": """
+        UPDATE order_reviews 
+        SET review_score = 10 
+        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
+        """
+    },
+    "zip": {
+        "id": "INVALID_CUSTOMER_ZIP",
+        "name": "Mã zip code khách hàng sai độ dài (customer_zip_code_prefix = '123')",
+        "target_table": "customers",
+        "target_col": "customer_zip_code_prefix",
+        "rule_violated": "expect_column_value_lengths_to_equal (length = 5)",
+        "sql": """
+        UPDATE customers 
+        SET customer_zip_code_prefix = '123' 
+        WHERE customer_id IN (SELECT customer_id FROM tmp_new_orders LIMIT 1);
+        """
+    },
+    "installments": {
+        "id": "NEGATIVE_INSTALLMENTS",
+        "name": "Số kỳ trả góp âm (payment_installments = -3)",
+        "target_table": "order_payments",
+        "target_col": "payment_installments",
+        "rule_violated": "expect_column_values_to_be_between (min_value >= 0)",
+        "sql": """
+        UPDATE order_payments 
+        SET payment_installments = -3 
+        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
+        """
+    }
+}
 
 
 def execute_psql(sql: str, container: str = DEFAULT_CONTAINER) -> str:
@@ -116,21 +195,25 @@ def feed_chronological(
     days: int = 1,
     count: int = None,
     inject_fault: bool = False,
+    fault_type: str = "random",
     container: str = DEFAULT_CONTAINER
 ) -> dict:
     """
     Feeds orders strictly in chronological order based on order_purchase_timestamp.
-    No randomness: faithfully follows the historical progression.
+    Supports random or targeted Chaos Fault Injection to stress-test Quality Gates.
     """
     fault_sql = ""
+    fault_info = None
+
     if inject_fault:
-        fault_type = "NEGATIVE_PAYMENT"
-        fault_sql = """
-        -- Inject negative payment value to test Quality Gate (DQ-03)
-        UPDATE order_payments 
-        SET payment_value = -150.00 
-        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
-        """
+        if fault_type in CHAOS_FAULTS:
+            fault_info = CHAOS_FAULTS[fault_type]
+        else:
+            # Ngẫu nhiên chọn 1 trong các loại lỗi
+            chosen_key = random.choice(list(CHAOS_FAULTS.keys()))
+            fault_info = CHAOS_FAULTS[chosen_key]
+
+        fault_sql = fault_info["sql"]
 
     # Build WHERE clause for slice selection
     if count is not None and count > 0:
@@ -251,7 +334,8 @@ def feed_chronological(
         "date_min": date_min,
         "date_max": date_max,
         "step_label": step_label,
-        "fault_injected": inject_fault
+        "fault_injected": inject_fault,
+        "fault_info": fault_info
     }
 
 
@@ -270,7 +354,7 @@ def reset_active_tables(container: str = DEFAULT_CONTAINER):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Olist E-Commerce Chronological Transaction Feeder")
+    parser = argparse.ArgumentParser(description="Olist E-Commerce Chronological Transaction Feeder with Chaos Testing")
     parser.add_argument("--days", type=int, default=None,
                         help="Số ngày lịch sử tiếp theo cần nạp (mặc định: 1 ngày)")
     parser.add_argument("--count", type=int, default=None,
@@ -280,7 +364,10 @@ def main():
     parser.add_argument("--interval", type=int, default=5,
                         help="Khoảng thời gian nghỉ (giây) giữa các lần phát dòng (mặc định: 5s)")
     parser.add_argument("--inject-fault", action="store_true",
-                        help="Tiêm dữ liệu lỗi để kiểm thử Data Quality Gate")
+                        help="Ngẫu nhiên tiêm dữ liệu lỗi để thử thách Data Quality Gate")
+    parser.add_argument("--fault-type", type=str, default="random",
+                        choices=["random", "payment", "price", "status", "review", "zip", "installments"],
+                        help="Chỉ định loại lỗi cần tiêm (mặc định: random ngẫu nhiên)")
     parser.add_argument("--status", action="store_true",
                         help="Hiển thị mốc thời gian và số lượng đơn hiện có")
     parser.add_argument("--reset", action="store_true",
@@ -299,7 +386,7 @@ def main():
 
     print("===============================================================================")
     print("      BRAZILIAN E-COMMERCE (OLIST) CHRONOLOGICAL DATA FEEDER")
-    print("      Nạp Dữ Liệu Theo Trình Tự Thời Gian Thực Tế (Không Ngẫu Nhiên)")
+    print("      Nạp Dữ Liệu Theo Trình Tự Thời Gian Thực Tế (Kèm Chaos Testing)")
     print("===============================================================================")
 
     # Status inspection
@@ -329,13 +416,15 @@ def main():
         wave_idx = 1
         try:
             while True:
-                res = feed_chronological(days=1, inject_fault=args.inject_fault)
+                res = feed_chronological(days=1, inject_fault=args.inject_fault, fault_type=args.fault_type)
                 if res["fed_orders"] == 0:
                     print("\n🎉 Đã nạp hết toàn bộ 99,441 đơn hàng trong kho lịch sử Olist!")
                     break
 
                 now_str = datetime.now().strftime("%H:%M:%S")
-                fault_msg = " [🚨 ĐÃ TIÊM LỖI QUALITY GATE]" if res["fault_injected"] else ""
+                fault_msg = ""
+                if res["fault_injected"] and res.get("fault_info"):
+                    fault_msg = f" [🚨 TIÊM LỖI: {res['fault_info']['id']}]"
                 print(f"[{now_str}] Đợt #{wave_idx:<3} | Ngày {res['date_min'][:10]} | +{res['fed_orders']:>3} đơn ({res['date_min']} -> {res['date_max']}){fault_msg}")
 
                 wave_idx += 1
@@ -349,7 +438,8 @@ def main():
     res = feed_chronological(
         days=effective_days,
         count=args.count,
-        inject_fault=args.inject_fault
+        inject_fault=args.inject_fault,
+        fault_type=args.fault_type
     )
 
     if res["fed_orders"] == 0:
@@ -361,8 +451,13 @@ def main():
     print(f"  • Quy mô nạp                : {res['step_label']}")
     print(f"  • Số đơn hàng thực tế nạp   : {res['fed_orders']} đơn (Đúng số lượng thực tế trong data)")
     print(f"  • Khoảng thời gian phát sinh: {res['date_min']}  --->  {res['date_max']}")
-    if res["fault_injected"]:
-        print("  • Trạng thái kiểm định      : 🚨 ĐÃ TIÊM LỖI ĐỂ KIỂM THỬ QUALITY GATE")
+    if res["fault_injected"] and res.get("fault_info"):
+        fi = res["fault_info"]
+        print("  • Trạng thái kiểm định      : 🚨 ĐÃ NGẪU NHIÊN TIÊM LỖI (CHAOS INJECTION):")
+        print(f"      - Mã định danh lỗi       : {fi['id']}")
+        print(f"      - Chi tiết lỗi           : {fi['name']}")
+        print(f"      - Bảng & Cột bị tiêm lỗi : {fi['target_table']}.{fi['target_col']}")
+        print(f"      - Quy tắc sẽ phát hiện   : {fi['rule_violated']}")
     else:
         print("  • Trạng thái kiểm định      : 🟢 Dữ liệu hoàn toàn sạch")
 
@@ -375,7 +470,7 @@ def main():
 
     print("\n💡 BƯỚC TIẾP THEO:")
     print("  • Kích hoạt chu trình DataOps xử lý:")
-    print("      .\\run_auto\\run_pipeline.bat --no-pause")
+    print("      .\\run_auto\\run_bronze.bat")
     print("===============================================================================\n")
 
 

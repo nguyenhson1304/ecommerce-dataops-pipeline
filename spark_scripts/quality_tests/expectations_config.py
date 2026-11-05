@@ -1,6 +1,7 @@
+﻿# -*- coding: utf-8 -*-
 """
 Data Quality Requirements Matrix for Olist E-Commerce Lakehouse
-(Dựa trên 6 chiều chất lượng chuẩn DAMA-DMBOK & Ràng buộc nghiệp vụ Olist)
+(Dua tren 6 chieu chat luong chuan DAMA-DMBOK & Rang buoc nghiep vu Olist)
 """
 
 SILVER_EXPECTATIONS = {
@@ -63,28 +64,32 @@ SILVER_EXPECTATIONS = {
     ],
 }
 
-# GOLD_EXPECTATIONS = {
-#     "dim_customers": [
-#         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "customer_key"}},
-#         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "customer_key"}},
-#     ],
-#     "dim_products": [
-#         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "product_key"}},
-#         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "product_key"}},
-#     ],
-#     "dim_sellers": [
-#         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "seller_key"}},
-#         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "seller_key"}},
-#     ],
-#     "fact_orders": [
-#         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_id"}},
-#         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "order_id"}},
-#         {"type": "expect_column_values_to_be_between", "kwargs": {"column": "total_payment_value", "min_value": 0.0}},
-#     ],
-#     "fact_order_items": [
-#         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_item_sk"}},
-#         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "order_item_sk"}},
-#         {"type": "expect_column_values_to_be_between", "kwargs": {"column": "price", "min_value": 0.01}},
-#         {"type": "expect_column_values_to_be_between", "kwargs": {"column": "total_item_value", "min_value": 0.01}},
-#     ],
-# }
+GOLD_EXPECTATIONS = {
+    "dim_customers": [
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "customer_id"}},
+        {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "customer_id"}},
+    ],
+    "dim_products": [
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "product_id"}},
+        {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "product_id"}},
+    ],
+    "dim_sellers": [
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "seller_id"}},
+        {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "seller_id"}},
+    ],
+    "dim_date": [
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "date_key"}},
+        {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "date_key"}},
+    ],
+    "fact_orders": [
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_id"}},
+        {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "order_id"}},
+        {"type": "expect_column_values_to_be_between", "kwargs": {"column": "total_payment_value", "min_value": 0.0}},
+    ],
+    "fact_order_items": [
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_id"}},
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_item_id"}},
+        {"type": "expect_column_values_to_be_between", "kwargs": {"column": "price", "min_value": 0.01}},
+        {"type": "expect_column_values_to_be_between", "kwargs": {"column": "total_item_value", "min_value": 0.01}},
+    ],
+}
