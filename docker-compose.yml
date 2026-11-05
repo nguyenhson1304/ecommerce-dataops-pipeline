@@ -99,7 +99,10 @@ services:
   # 4. PROCESSING LAYER (Apache Spark + Delta Lake)
   # ==========================================
   spark-master:
-    image: apache/spark:3.5.1
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.spark
+    image: olist-spark:3.5.1-ge
     container_name: spark_master
     environment:
       - SPARK_NO_DAEMONIZE=true
@@ -112,7 +115,7 @@ services:
     restart: always
 
   spark-worker:
-    image: apache/spark:3.5.1
+    image: olist-spark:3.5.1-ge
     container_name: spark_worker
     depends_on:
       - spark-master
