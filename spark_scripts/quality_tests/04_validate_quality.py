@@ -31,7 +31,7 @@ def validate_table(spark: SparkSession, layer: str, table_name: str, rules: list
         
         is_success = result.success
         status = "PASSED" if is_success else "FAILED"
-        col_name = kwargs.get("column", "table-level")
+        col_name = kwargs.get("column") or (", ".join(kwargs.get("column_list", [])) if "column_list" in kwargs else "table-level")
         print(f"     * {func_name:<42} | col: {col_name:<26} -> [{status}]")
         
         if not is_success:

@@ -19,6 +19,7 @@ x-airflow-common:
     - ./spark_scripts:/opt/airflow/spark_scripts
     - ./logs:/opt/airflow/logs
     - ./plugins:/opt/airflow/plugins
+    - /var/run/docker.sock:/var/run/docker.sock
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
     postgres:

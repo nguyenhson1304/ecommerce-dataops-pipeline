@@ -1,7 +1,7 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 Data Quality Requirements Matrix for Olist E-Commerce Lakehouse
-(Dua tren 6 chieu chat luong chuan DAMA-DMBOK & Rang buoc nghiep vu Olist)
+(Dựa trên 6 chiều chất lượng chuẩn DAMA-DMBOK & Ràng buộc nghiệp vụ Olist)
 """
 
 SILVER_EXPECTATIONS = {
@@ -35,7 +35,16 @@ SILVER_EXPECTATIONS = {
     ],
     "order_reviews": [
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "review_id"}},
-        {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "review_id"}},
+        # =========================================================================================
+        # [NOTE ĐÃ SỬA - 2026-11-12]:
+        # - SỬ DỤNG COMPOSITE KEY THEO CHUẨN GREAT EXPECTATIONS:
+        #   Trong dữ liệu gốc Olist, 1 khách hàng có thể dùng chung 1 'review_id' cho nhiều 'order_id'
+        #   (thực tế có 1.603 dòng trùng review_id nhưng khác order_id).
+        # - Khóa chính thực tế ở tầng Silver (02_transform_silver.py) là cặp: (review_id, order_id).
+        # - Dùng luật 'expect_compound_columns_to_be_unique' trên cặp ['review_id', 'order_id'] để bảo đảm
+        #   tính toàn vẹn tuyệt đối của Composite Primary Key mà không làm mất dữ liệu đánh giá.
+        # =========================================================================================
+        {"type": "expect_compound_columns_to_be_unique", "kwargs": {"column_list": ["review_id", "order_id"]}},
         {"type": "expect_column_values_to_be_between", "kwargs": {"column": "review_score", "min_value": 1, "max_value": 5}},
     ],
     "customers": [
@@ -66,14 +75,32 @@ SILVER_EXPECTATIONS = {
 
 GOLD_EXPECTATIONS = {
     "dim_customers": [
+        # =========================================================================================
+        # [NOTE ĐÃ SỬA - 2026-11-12]:
+        # - NGUYÊN NHÂN: Schema thực tế trong 03_transform_gold.py dùng 'customer_id' làm khóa chính,
+        #   không sinh cột surrogate key 'customer_key' (trước đó gây lỗi UNRESOLVED_COLUMN).
+        # - Cũ: "customer_key" -> Mới: "customer_id"
+        # =========================================================================================
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "customer_id"}},
         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "customer_id"}},
     ],
     "dim_products": [
+        # =========================================================================================
+        # [NOTE ĐÃ SỬA - 2026-11-12]:
+        # - NGUYÊN NHÂN: Schema thực tế trong 03_transform_gold.py dùng 'product_id' làm khóa chính,
+        #   không sinh cột surrogate key 'product_key'.
+        # - Cũ: "product_key" -> Mới: "product_id"
+        # =========================================================================================
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "product_id"}},
         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "product_id"}},
     ],
     "dim_sellers": [
+        # =========================================================================================
+        # [NOTE ĐÃ SỬA - 2026-11-12]:
+        # - NGUYÊN NHÂN: Schema thực tế trong 03_transform_gold.py dùng 'seller_id' làm khóa chính,
+        #   không sinh cột surrogate key 'seller_key'.
+        # - Cũ: "seller_key" -> Mới: "seller_id"
+        # =========================================================================================
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "seller_id"}},
         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "seller_id"}},
     ],
@@ -87,6 +114,12 @@ GOLD_EXPECTATIONS = {
         {"type": "expect_column_values_to_be_between", "kwargs": {"column": "total_payment_value", "min_value": 0.0}},
     ],
     "fact_order_items": [
+        # =========================================================================================
+        # [NOTE ĐÃ SỬA - 2026-11-12]:
+        # - NGUYÊN NHÂN: Schema thực tế trong 03_transform_gold.py dùng khóa tự nhiên 'order_id'
+        #   và 'order_item_id', không sinh cột surrogate key 'order_item_sk'.
+        # - Cũ: "order_item_sk" -> Mới: kiểm tra NOT NULL cho "order_id" và "order_item_id"
+        # =========================================================================================
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_id"}},
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_item_id"}},
         {"type": "expect_column_values_to_be_between", "kwargs": {"column": "price", "min_value": 0.01}},
