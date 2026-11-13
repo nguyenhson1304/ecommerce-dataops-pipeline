@@ -8,8 +8,10 @@ x-airflow-common:
     AIRFLOW__CORE__FERNET_KEY: ''
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
-    AIRFLOW__METRICS__STATSDB_ON: 'true'
-    AIRFLOW__METRICS__STATSDB_HOST: prometheus
+    AIRFLOW__METRICS__STATSD_ON: 'true'
+    AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+    AIRFLOW__METRICS__STATSD_PORT: 9125
+    AIRFLOW__METRICS__STATSD_PREFIX: airflow
     # MinIO / AWS S3 Credentials for PySpark & Airflow
     AWS_ACCESS_KEY_ID: admin
     AWS_SECRET_ACCESS_KEY: password123
@@ -150,6 +152,21 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=admin
     depends_on:
       - prometheus
+    restart: always
+
+  pushgateway:
+    image: prom/pushgateway:latest
+    container_name: pushgateway
+    ports:
+      - "9091:9091"
+    restart: always
+
+  statsd-exporter:
+    image: prom/statsd-exporter:latest
+    container_name: statsd_exporter
+    ports:
+      - "9102:9102" # Prometheus scrape port
+      - "9125:9125/udp" # Airflow StatsD ingest port
     restart: always
 
   # ==========================================
