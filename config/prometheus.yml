@@ -14,3 +14,8 @@ scrape_configs:
   - job_name: 'airflow'
     static_configs:
       - targets: ['statsd-exporter:9102']
+
+  - job_name: 'minio'
+    metrics_path: /minio/v2/metrics/cluster
+    static_configs:
+      - targets: ['minio:9000']

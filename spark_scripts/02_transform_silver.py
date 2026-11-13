@@ -1,8 +1,10 @@
 import sys
 import argparse
+import time
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, to_timestamp, lpad, lower, trim, regexp_replace, current_timestamp
 from delta.tables import DeltaTable
+from metrics_pusher import push_layer_metrics
 
 # ==========================================
 # SPARK SESSION
@@ -236,6 +238,8 @@ if __name__ == "__main__":
     table_arg = args.table.lower()
 
     try:
+        start_time = time.time()
+
         if table_arg == "orders":
             transform_orders(spark)
         elif table_arg == "order_items":
@@ -267,6 +271,26 @@ if __name__ == "__main__":
             transform_order_reviews(spark)
         else:
             raise ValueError(f"Unknown table parameter: {args.table}")
+
+        # --- NEW: Collect row counts and push metrics to Pushgateway ---
+        elapsed_seconds = time.time() - start_time
+        if table_arg == "all":
+            silver_tables = [
+                "orders", "order_items", "customers", "geolocation",
+                "product_category_translation", "products", "sellers",
+                "order_payments", "order_reviews"
+            ]
+        elif table_arg == "translation":
+            silver_tables = ["product_category_translation"]
+        else:
+            silver_tables = [table_arg]
+
+        table_counts = {
+            t: spark.read.format("delta").load(f"s3a://lakehouse/silver/{t}").count()
+            for t in silver_tables
+        }
+        push_layer_metrics("silver", "transform_silver", table_counts, elapsed_seconds)
+        # ---------------------------------------------------------------
 
         print("\n==========================================")
         print("   SILVER TRANSFORMATION COMPLETED")

@@ -1,5 +1,7 @@
 import argparse
+import time
 from pyspark.sql import SparkSession, Window
+from metrics_pusher import push_layer_metrics
 from pyspark.sql.functions import (
     avg,
     coalesce,
@@ -441,6 +443,8 @@ if __name__ == "__main__":
     table_arg = args.table.strip().lower()
 
     try:
+        start_time = time.time()
+
         if table_arg == "dim_customers":
             transform_dim_customers(spark)
         elif table_arg == "dim_products":
@@ -465,6 +469,20 @@ if __name__ == "__main__":
             transform_fact_order_items(spark)
         else:
             raise ValueError(f"Unknown table: {args.table}")
+
+        # --- NEW: Collect row counts and push metrics to Pushgateway ---
+        elapsed_seconds = time.time() - start_time
+        gold_tables = [
+            "dim_customers", "dim_products", "dim_sellers",
+            "dim_date", "fact_orders", "fact_order_items"
+        ] if table_arg == "all" else [table_arg]
+
+        table_counts = {
+            t: spark.read.format("delta").load(f"{GOLD_BASE_PATH}/{t}").count()
+            for t in gold_tables
+        }
+        push_layer_metrics("gold", "transform_gold", table_counts, elapsed_seconds)
+        # ---------------------------------------------------------------
 
         print("\n==========================================")
         print("      GOLD TRANSFORMATION COMPLETED")

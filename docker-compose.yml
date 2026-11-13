@@ -90,6 +90,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_PROMETHEUS_AUTH_TYPE: "public"
     command: server /data --console-address ":9001"
     ports:
       - "9000:9000" # MinIO API (S3 Endpoint)
@@ -150,6 +151,8 @@ services:
       - "3000:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
     depends_on:
       - prometheus
     restart: always
@@ -239,3 +242,4 @@ volumes:
   minio_data:
   pgadmin_data:
   source_db_data:
+  grafana_data:

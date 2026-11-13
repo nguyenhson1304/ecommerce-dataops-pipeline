@@ -4,6 +4,8 @@ import time
 import argparse
 from datetime import datetime
 
+# Import at top of 01_ingest_bronze.py
+from metrics_pusher import push_bronze_metrics
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import current_timestamp, lit, col, max as spark_max
 from pyspark.storagelevel import StorageLevel
@@ -249,6 +251,8 @@ def execute_ingestion_cycle(spark, selected_tables=None):
     tables_to_ingest = selected_tables if selected_tables else ALL_TABLES
     last_watermark = get_last_watermark(spark)
 
+    cycle_start = time.time()
+
     print("\n=======================================================")
     print("      OLIST POSTGRESQL -> BRONZE DELTA INGESTION")
     if last_watermark:
@@ -265,6 +269,11 @@ def execute_ingestion_cycle(spark, selected_tables=None):
             print("\n🟢 [CHANGE GATEKEEPER] Dữ liệu Bronze đã hoàn toàn đồng bộ với PostgreSQL.")
             print(f"   Không có đơn hàng mới nào phát sinh sau mốc: {last_watermark}")
             print("   Tự động dừng chu trình để tiết kiệm tài nguyên I/O và dung lượng ổ cứng.")
+            synced_results = [
+                {"table": t, "source_rows": 0, "bronze_total": get_table_count(spark, f"{BRONZE_BASE_PATH}/{t}")}
+                for t in tables_to_ingest
+            ]
+            push_bronze_metrics(synced_results, duration_seconds=time.time() - cycle_start)
             return {"synced": True, "new_records": 0}
 
     results = []
@@ -362,7 +371,7 @@ def execute_ingestion_cycle(spark, selected_tables=None):
     print(f" Tổng số bản ghi mới nạp vào Lakehouse: {total_new_rows:,} dòng.")
     print("=======================================================\n")
 
-    return {"synced": False, "new_records": total_new_rows}
+    push_bronze_metrics(results, duration_seconds=time.time() - cycle_start)
 
 
 # =========================================================
