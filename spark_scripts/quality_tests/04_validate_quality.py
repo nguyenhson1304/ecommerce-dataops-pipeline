@@ -1,8 +1,14 @@
+import os
 import sys
+import time
 import argparse
 from pyspark.sql import SparkSession
 from great_expectations.dataset import SparkDFDataset
 from expectations_config import SILVER_EXPECTATIONS, GOLD_EXPECTATIONS
+
+# Allow importing metrics_pusher from parent directory (/opt/spark/spark_scripts)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from metrics_pusher import push_dq_metrics
 
 def create_spark_session() -> SparkSession:
     return (
@@ -52,6 +58,8 @@ def validate_table(spark: SparkSession, layer: str, table_name: str, rules: list
     }
 
 def main():
+    start_time = time.time()
+    
     parser = argparse.ArgumentParser(description="Run Data Quality Testing with Great Expectations")
     parser.add_argument("--layer", type=str, default="silver", choices=["silver", "gold", "all"])
     parser.add_argument("--table", type=str, default="all")
@@ -87,6 +95,12 @@ def main():
     print("======================================================================")
 
     spark.stop()
+    elapsed = time.time() - start_time
+
+    # Push metrics to Pushgateway grouped by layer
+    for layer in layers_to_run:
+        layer_results = [r for r in summary_results if r["layer"] == layer]
+        push_dq_metrics(layer=layer, summary_results=layer_results, duration_seconds=elapsed)
 
     if not overall_passed:
         print("\n[ALERT] Data Quality check FAILED! Halting pipeline...")

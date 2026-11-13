@@ -12,7 +12,8 @@ RUN pip install --no-cache-dir \
 # Let pip install the remaining Great Expectations dependencies normally.
 RUN pip install --no-cache-dir \
     "notebook>=6.4.10,<7.0.0" \
-    "great_expectations==0.18.12"
+    "great_expectations==0.18.12" \
+    "prometheus-client==0.20.0"
 
 # Detect dependency conflicts during the build.
 RUN pip check
