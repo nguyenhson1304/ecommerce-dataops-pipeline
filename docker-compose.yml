@@ -160,6 +160,9 @@ services:
   pushgateway:
     image: prom/pushgateway:latest
     container_name: pushgateway
+    command:
+      - '--persistence.file=/pushgateway/metrics.store'
+      - '--persistence.interval=1m'
     ports:
       - "9091:9091"
     restart: always
@@ -243,3 +246,4 @@ volumes:
   pgadmin_data:
   source_db_data:
   grafana_data:
+  pushgateway_data:
