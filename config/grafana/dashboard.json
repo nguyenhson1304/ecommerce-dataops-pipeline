@@ -5,8 +5,8 @@
     "name": "adpcvvl",
     "namespace": "default",
     "uid": "146b650f-22f8-4ae0-b3a1-fbd099e24719",
-    "resourceVersion": "1794975299421984",
-    "generation": 6,
+    "resourceVersion": "1794993241297991",
+    "generation": 9,
     "creationTimestamp": "2026-11-14T04:02:20Z",
     "labels": {
       "grafana.app/deprecatedInternalID": "258230901411840"
@@ -14,10 +14,10 @@
     "annotations": {
       "grafana.app/createdBy": "user:dg46baby94k5cf",
       "grafana.app/folder": "",
-      "grafana.app/message": "test",
+      "grafana.app/message": "change from percentage to absolute",
       "grafana.app/saved-from-ui": "Grafana v13.1.1 (a9cee6e172)",
       "grafana.app/updatedBy": "user:dg46baby94k5cf",
-      "grafana.app/updatedTimestamp": "2026-11-18T04:14:59Z"
+      "grafana.app/updatedTimestamp": "2026-11-18T09:14:01Z"
     }
   },
   "spec": {
@@ -312,7 +312,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "rate(container_cpu_usage_seconds_total{id=\"/docker\"}[1m]) * 100",
+                        "expr": "(\r\n  rate(container_cpu_usage_seconds_total{id=\"/docker\"}[1m])\r\n  /\r\n  on() group_left() machine_cpu_cores\r\n) * 100",
                         "legendFormat": "Docker Stack CPU (%)",
                         "range": true
                       }
@@ -355,7 +355,7 @@
                   "unit": "percent",
                   "min": 0,
                   "thresholds": {
-                    "mode": "percentage",
+                    "mode": "absolute",
                     "steps": [
                       {
                         "value": 0,
@@ -372,7 +372,7 @@
                     ]
                   },
                   "color": {
-                    "mode": "palette-classic",
+                    "mode": "thresholds",
                     "seriesBy": "last"
                   },
                   "custom": {
@@ -384,8 +384,8 @@
                     "barAlignment": 0,
                     "barWidthFactor": 0.6,
                     "drawStyle": "line",
-                    "fillOpacity": 15,
-                    "gradientMode": "opacity",
+                    "fillOpacity": 27,
+                    "gradientMode": "scheme",
                     "hideFrom": {
                       "legend": false,
                       "tooltip": false,
@@ -396,8 +396,8 @@
                     "lineStyle": {
                       "fill": "solid"
                     },
-                    "lineWidth": 2,
-                    "pointSize": 5,
+                    "lineWidth": 1,
+                    "pointSize": 3,
                     "scaleDistribution": {
                       "type": "linear"
                     },
@@ -409,7 +409,7 @@
                       "mode": "none"
                     },
                     "thresholdsStyle": {
-                      "mode": "off"
+                      "mode": "area"
                     }
                   }
                 },
@@ -442,7 +442,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "container_memory_usage_bytes{id=\"/docker\"}",
+                        "expr": "(\r\n  container_memory_usage_bytes{id=\"/docker\"}\r\n  /\r\n  on() group_left() machine_memory_bytes\r\n) * 100",
                         "legendFormat": "Docker Stack RAM",
                         "range": true
                       }
@@ -482,7 +482,7 @@
               },
               "fieldConfig": {
                 "defaults": {
-                  "unit": "bits",
+                  "unit": "percent",
                   "thresholds": {
                     "mode": "absolute",
                     "steps": [
@@ -491,17 +491,18 @@
                         "color": "green"
                       },
                       {
-                        "value": 6442450944,
+                        "value": 70,
                         "color": "#EAB839"
                       },
                       {
-                        "value": 7516192768,
+                        "value": 85,
                         "color": "red"
                       }
                     ]
                   },
                   "color": {
-                    "mode": "palette-classic"
+                    "mode": "thresholds",
+                    "seriesBy": "last"
                   },
                   "custom": {
                     "axisBorderShow": false,
@@ -512,8 +513,8 @@
                     "barAlignment": 0,
                     "barWidthFactor": 0.6,
                     "drawStyle": "line",
-                    "fillOpacity": 15,
-                    "gradientMode": "none",
+                    "fillOpacity": 27,
+                    "gradientMode": "scheme",
                     "hideFrom": {
                       "legend": false,
                       "tooltip": false,
@@ -521,8 +522,11 @@
                     },
                     "insertNulls": false,
                     "lineInterpolation": "linear",
-                    "lineWidth": 2,
-                    "pointSize": 5,
+                    "lineStyle": {
+                      "fill": "solid"
+                    },
+                    "lineWidth": 1,
+                    "pointSize": 3,
                     "scaleDistribution": {
                       "type": "linear"
                     },
@@ -534,7 +538,7 @@
                       "mode": "none"
                     },
                     "thresholdsStyle": {
-                      "mode": "off"
+                      "mode": "area"
                     }
                   }
                 },
