@@ -5,8 +5,8 @@
     "name": "adpcvvl",
     "namespace": "default",
     "uid": "146b650f-22f8-4ae0-b3a1-fbd099e24719",
-    "resourceVersion": "1794628940282991",
-    "generation": 1,
+    "resourceVersion": "1794975299421984",
+    "generation": 6,
     "creationTimestamp": "2026-11-14T04:02:20Z",
     "labels": {
       "grafana.app/deprecatedInternalID": "258230901411840"
@@ -14,7 +14,10 @@
     "annotations": {
       "grafana.app/createdBy": "user:dg46baby94k5cf",
       "grafana.app/folder": "",
-      "grafana.app/saved-from-ui": "Grafana v13.1.1 (a9cee6e172)"
+      "grafana.app/message": "test",
+      "grafana.app/saved-from-ui": "Grafana v13.1.1 (a9cee6e172)",
+      "grafana.app/updatedBy": "user:dg46baby94k5cf",
+      "grafana.app/updatedTimestamp": "2026-11-18T04:14:59Z"
     }
   },
   "spec": {
@@ -40,7 +43,6 @@
       }
     ],
     "cursorSync": "Off",
-    "description": "",
     "editable": true,
     "elements": {
       "panel-10": {
@@ -291,7 +293,7 @@
         "kind": "Panel",
         "spec": {
           "id": 12,
-          "title": "Airflow DAG Parse / Run Duration",
+          "title": "Container CPU Usage (%)",
           "description": "",
           "links": [],
           "data": {
@@ -310,8 +312,8 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "airflow_dag_processing_last_duration_olist_lakehouse_pipeline",
-                        "legendFormat": "__auto",
+                        "expr": "rate(container_cpu_usage_seconds_total{id=\"/docker\"}[1m]) * 100",
+                        "legendFormat": "Docker Stack CPU (%)",
                         "range": true
                       }
                     },
@@ -350,22 +352,28 @@
               },
               "fieldConfig": {
                 "defaults": {
+                  "unit": "percent",
+                  "min": 0,
                   "thresholds": {
-                    "mode": "absolute",
+                    "mode": "percentage",
                     "steps": [
                       {
                         "value": 0,
                         "color": "green"
                       },
                       {
-                        "value": 80,
+                        "value": 70,
+                        "color": "#EAB839"
+                      },
+                      {
+                        "value": 85,
                         "color": "red"
                       }
                     ]
                   },
                   "color": {
                     "mode": "palette-classic",
-                    "seriesBy": "max"
+                    "seriesBy": "last"
                   },
                   "custom": {
                     "axisBorderShow": false,
@@ -374,10 +382,10 @@
                     "axisLabel": "",
                     "axisPlacement": "auto",
                     "barAlignment": 0,
-                    "barWidthFactor": 0.9,
+                    "barWidthFactor": 0.6,
                     "drawStyle": "line",
-                    "fillOpacity": 0,
-                    "gradientMode": "none",
+                    "fillOpacity": 15,
+                    "gradientMode": "opacity",
                     "hideFrom": {
                       "legend": false,
                       "tooltip": false,
@@ -388,12 +396,12 @@
                     "lineStyle": {
                       "fill": "solid"
                     },
-                    "lineWidth": 1,
-                    "pointSize": 1,
+                    "lineWidth": 2,
+                    "pointSize": 5,
                     "scaleDistribution": {
                       "type": "linear"
                     },
-                    "showPoints": "always",
+                    "showPoints": "auto",
                     "showValues": false,
                     "spanNulls": false,
                     "stacking": {
@@ -415,7 +423,7 @@
         "kind": "Panel",
         "spec": {
           "id": 13,
-          "title": "Airflow Active / Queued Tasks",
+          "title": "Docker Stack Memory Usage",
           "description": "",
           "links": [],
           "data": {
@@ -434,34 +442,12 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "airflow_executor_running_tasks",
-                        "legendFormat": "{{__name__}}",
+                        "expr": "container_memory_usage_bytes{id=\"/docker\"}",
+                        "legendFormat": "Docker Stack RAM",
                         "range": true
                       }
                     },
                     "refId": "A",
-                    "hidden": false
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "query": {
-                      "kind": "DataQuery",
-                      "group": "prometheus",
-                      "version": "v0",
-                      "datasource": {
-                        "name": "ag46bmwjqb11cc"
-                      },
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "airflow_executor_queued_tasks",
-                        "instant": false,
-                        "legendFormat": "{{__name__}}",
-                        "range": true
-                      }
-                    },
-                    "refId": "B",
                     "hidden": false
                   }
                 }
@@ -472,28 +458,31 @@
           },
           "vizConfig": {
             "kind": "VizConfig",
-            "group": "stat",
+            "group": "timeseries",
             "version": "13.1.1",
             "spec": {
               "options": {
-                "colorMode": "value",
-                "graphMode": "none",
-                "justifyMode": "auto",
-                "orientation": "horizontal",
-                "percentChangeColorMode": "standard",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
+                "annotations": {
+                  "clustering": -1,
+                  "multiLane": false
                 },
-                "showPercentChange": false,
-                "textMode": "auto",
-                "wideLayout": true
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "enableFacetedFilter": false,
+                  "overflow": "ellipsis",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "single",
+                  "sort": "none"
+                }
               },
               "fieldConfig": {
                 "defaults": {
+                  "unit": "bits",
                   "thresholds": {
                     "mode": "absolute",
                     "steps": [
@@ -502,14 +491,51 @@
                         "color": "green"
                       },
                       {
-                        "value": 80,
+                        "value": 6442450944,
+                        "color": "#EAB839"
+                      },
+                      {
+                        "value": 7516192768,
                         "color": "red"
                       }
                     ]
                   },
                   "color": {
-                    "mode": "thresholds",
-                    "fixedColor": "#ad46ff"
+                    "mode": "palette-classic"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 15,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 2,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
                   }
                 },
                 "overrides": []
@@ -928,36 +954,46 @@
           },
           "vizConfig": {
             "kind": "VizConfig",
-            "group": "timeseries",
+            "group": "bargauge",
             "version": "13.1.1",
             "spec": {
               "options": {
-                "annotations": {
-                  "clustering": -1,
-                  "multiLane": false
-                },
+                "displayMode": "basic",
                 "legend": {
                   "calcs": [],
                   "displayMode": "list",
-                  "enableFacetedFilter": false,
                   "overflow": "ellipsis",
                   "placement": "bottom",
-                  "showLegend": true
+                  "showLegend": false
                 },
-                "tooltip": {
-                  "hideZeros": false,
-                  "mode": "single",
-                  "sort": "none"
-                }
+                "maxVizHeight": 300,
+                "minVizHeight": 16,
+                "minVizWidth": 8,
+                "namePlacement": "auto",
+                "orientation": "horizontal",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showUnfilled": true,
+                "sizing": "auto",
+                "valueMode": "color"
               },
               "fieldConfig": {
                 "defaults": {
                   "thresholds": {
-                    "mode": "absolute",
+                    "mode": "percentage",
                     "steps": [
                       {
                         "value": 0,
                         "color": "green"
+                      },
+                      {
+                        "value": 60,
+                        "color": "orange"
                       },
                       {
                         "value": 80,
@@ -966,41 +1002,7 @@
                     ]
                   },
                   "color": {
-                    "mode": "palette-classic"
-                  },
-                  "custom": {
-                    "axisBorderShow": false,
-                    "axisCenteredZero": false,
-                    "axisColorMode": "text",
-                    "axisLabel": "",
-                    "axisPlacement": "auto",
-                    "barAlignment": 0,
-                    "barWidthFactor": 0.6,
-                    "drawStyle": "line",
-                    "fillOpacity": 0,
-                    "gradientMode": "none",
-                    "hideFrom": {
-                      "legend": false,
-                      "tooltip": false,
-                      "viz": false
-                    },
-                    "insertNulls": false,
-                    "lineInterpolation": "linear",
-                    "lineWidth": 1,
-                    "pointSize": 5,
-                    "scaleDistribution": {
-                      "type": "linear"
-                    },
-                    "showPoints": "auto",
-                    "showValues": false,
-                    "spanNulls": false,
-                    "stacking": {
-                      "group": "A",
-                      "mode": "none"
-                    },
-                    "thresholdsStyle": {
-                      "mode": "off"
-                    }
+                    "mode": "thresholds"
                   }
                 },
                 "overrides": []
@@ -1205,7 +1207,7 @@
         "kind": "Panel",
         "spec": {
           "id": 9,
-          "title": "DQ Rules Failed by Table",
+          "title": "Bronze Layer Data Volume",
           "description": "",
           "links": [],
           "data": {
@@ -1224,8 +1226,8 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "dataops_dq_rules_failed > 0 or dataops_dq_invalid_rows",
-                        "legendFormat": "__auto",
+                        "expr": "dataops_silver_total_rows",
+                        "legendFormat": "{{table}}",
                         "range": true
                       }
                     },
@@ -1240,30 +1242,46 @@
           },
           "vizConfig": {
             "kind": "VizConfig",
-            "group": "table",
+            "group": "bargauge",
             "version": "13.1.1",
             "spec": {
               "options": {
-                "cellHeight": "sm",
-                "enablePagination": false,
-                "frameIndex": 10,
-                "frozenColumns": {},
-                "showHeader": true,
-                "sortBy": [
-                  {
-                    "desc": true,
-                    "displayName": "Time"
-                  }
-                ]
+                "displayMode": "basic",
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "overflow": "ellipsis",
+                  "placement": "bottom",
+                  "showLegend": false
+                },
+                "maxVizHeight": 300,
+                "minVizHeight": 16,
+                "minVizWidth": 8,
+                "namePlacement": "auto",
+                "orientation": "horizontal",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showUnfilled": true,
+                "sizing": "auto",
+                "valueMode": "color"
               },
               "fieldConfig": {
                 "defaults": {
                   "thresholds": {
-                    "mode": "absolute",
+                    "mode": "percentage",
                     "steps": [
                       {
                         "value": 0,
                         "color": "green"
+                      },
+                      {
+                        "value": 60,
+                        "color": "orange"
                       },
                       {
                         "value": 80,
@@ -1273,16 +1291,6 @@
                   },
                   "color": {
                     "mode": "thresholds"
-                  },
-                  "custom": {
-                    "align": "center",
-                    "cellOptions": {
-                      "type": "auto"
-                    },
-                    "footer": {
-                      "reducers": []
-                    },
-                    "inspect": false
                   }
                 },
                 "overrides": []
@@ -1380,7 +1388,7 @@
                         "height": 8,
                         "element": {
                           "kind": "ElementReference",
-                          "name": "panel-7"
+                          "name": "panel-9"
                         }
                       }
                     },
@@ -1393,7 +1401,7 @@
                         "height": 8,
                         "element": {
                           "kind": "ElementReference",
-                          "name": "panel-8"
+                          "name": "panel-7"
                         }
                       }
                     },
@@ -1406,7 +1414,7 @@
                         "height": 8,
                         "element": {
                           "kind": "ElementReference",
-                          "name": "panel-9"
+                          "name": "panel-8"
                         }
                       }
                     }
