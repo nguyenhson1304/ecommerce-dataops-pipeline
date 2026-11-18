@@ -26,8 +26,13 @@ REM    4. Mo phong phat dong du lieu lien tuc (Real-Time Stream):
 REM         .\run_auto\feed_data.bat --stream
 REM         .\run_auto\feed_data.bat --stream --interval 3
 REM
-REM    5. Kiem thu Data Quality Gate (Tiem du lieu loi):
+REM    5. Kiem thu Data Quality Gate (Tiem ngau nhien du lieu loi / Chaos Testing):
 REM         .\run_auto\feed_data.bat --inject-fault
+REM         .\run_auto\feed_data.bat --inject-fault --fault-type price      (Gia am)
+REM         .\run_auto\feed_data.bat --inject-fault --fault-type status     (Sai trang thai)
+REM         .\run_auto\feed_data.bat --inject-fault --fault-type review     (Review 10 sao)
+REM         .\run_auto\feed_data.bat --inject-fault --fault-type zip        (Zip code sai do dai)
+REM         .\run_auto\feed_data.bat --inject-fault --fault-type payment    (Tien thanh toan am)
 REM
 REM    6. Reset toan bo database ve 0 de mo phong lai tu dau:
 REM         .\run_auto\feed_data.bat --reset

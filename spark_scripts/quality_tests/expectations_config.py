@@ -1,4 +1,5 @@
-﻿"""
+# -*- coding: utf-8 -*-
+"""
 Data Quality Requirements Matrix for Olist E-Commerce Lakehouse
 (Dựa trên 6 chiều chất lượng chuẩn DAMA-DMBOK & Ràng buộc nghiệp vụ Olist)
 """
@@ -102,6 +103,10 @@ GOLD_EXPECTATIONS = {
         # =========================================================================================
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "seller_id"}},
         {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "seller_id"}},
+    ],
+    "dim_date": [
+        {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "date_key"}},
+        {"type": "expect_column_values_to_be_unique", "kwargs": {"column": "date_key"}},
     ],
     "fact_orders": [
         {"type": "expect_column_values_to_not_be_null", "kwargs": {"column": "order_id"}},
