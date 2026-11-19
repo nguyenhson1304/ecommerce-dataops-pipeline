@@ -12,6 +12,9 @@ from airflow import DAG
 from airflow.operators.bash import BashOperator
 from airflow.operators.empty import EmptyOperator
 
+# Import Telegram Alerting Callbacks
+from telegram_alert import send_telegram_failure_alert, send_telegram_success_alert
+
 default_args = {
     'owner': 'dataops_team',
     'depends_on_past': False,
@@ -20,6 +23,7 @@ default_args = {
     'email_on_retry': False,
     'retries': 1,
     'retry_delay': timedelta(minutes=2),
+    'on_failure_callback': send_telegram_failure_alert,
 }
 
 SPARK_SUBMIT_BASE = (
@@ -109,9 +113,10 @@ with DAG(
         bash_command=cmd_quality_gold
     )
 
-    # Task 6: Hoàn thành pipeline thành công
+    # Task 6: Hoàn thành pipeline thành công (gửi thông báo Telegram tổng kết)
     task_end = EmptyOperator(
-        task_id='end_pipeline_success'
+        task_id='end_pipeline_success',
+        on_success_callback=send_telegram_success_alert,
     )
 
     # Định nghĩa luồng chạy có kiểm soát chất lượng

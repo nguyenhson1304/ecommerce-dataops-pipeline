@@ -16,6 +16,9 @@ x-airflow-common:
     AWS_ACCESS_KEY_ID: admin
     AWS_SECRET_ACCESS_KEY: password123
     AWS_DEFAULT_REGION: us-east-1
+    # Telegram Alerting
+    TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN}"
+    TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID}"
   volumes:
     - ./dags:/opt/airflow/dags
     - ./spark_scripts:/opt/airflow/spark_scripts
@@ -116,6 +119,7 @@ services:
       - "7077:7077" # Spark Master Communication Port
     volumes:
       - ./spark_scripts:/opt/spark/spark_scripts
+      - spark_ivy_cache:/tmp/spark-ivy
     restart: always
 
   spark-worker:
@@ -130,6 +134,7 @@ services:
     command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
     volumes:
       - ./spark_scripts:/opt/spark/spark_scripts
+      - spark_ivy_cache:/tmp/spark-ivy
     restart: always
 
   # ==========================================
@@ -257,3 +262,4 @@ volumes:
   source_db_data:
   grafana_data:
   pushgateway_data:
+  spark_ivy_cache:
