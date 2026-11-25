@@ -19,9 +19,9 @@ except ImportError:
 # SOURCE CONFIG
 # =========================================================
 
-JDBC_URL = "jdbc:postgresql://source_db:5432/olist_db"
-JDBC_USER = "admin"
-JDBC_PASSWORD = "password123"
+JDBC_URL = os.getenv("SOURCE_DB_JDBC_URL", "jdbc:postgresql://source_db:5432/olist_db")
+JDBC_USER = os.getenv("SOURCE_DB_USER", "admin")
+JDBC_PASSWORD = os.getenv("SOURCE_DB_PASSWORD", "password123")
 
 BRONZE_BASE_PATH = "s3a://lakehouse/bronze"
 

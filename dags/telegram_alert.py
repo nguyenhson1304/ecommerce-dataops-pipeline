@@ -25,7 +25,6 @@ def _load_telegram_config():
             "/opt/airflow/.env",
             os.path.join(os.path.dirname(__file__), "../.env"),
             os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env")),
-            "D:/TLCN/ecommerce-dataops-pipeline/.env",
         ]
         for p in env_paths:
             if os.path.exists(p):
@@ -89,7 +88,6 @@ def _extract_failure_details_from_log(ti, default_msg: str) -> tuple:
     candidate_roots = [
         "/opt/airflow/logs",
         os.path.abspath(os.path.join(os.path.dirname(__file__), "../logs")),
-        "D:/TLCN/ecommerce-dataops-pipeline/logs"
     ]
 
     log_files = []

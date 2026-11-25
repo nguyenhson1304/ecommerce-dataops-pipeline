@@ -34,8 +34,7 @@ SPARK_SUBMIT_BASE = (
     "--conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension "
     "--conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog "
     "--conf spark.hadoop.fs.s3a.endpoint=http://minio:9000 "
-    "--conf spark.hadoop.fs.s3a.access.key=admin "
-    "--conf spark.hadoop.fs.s3a.secret.key=password123 "
+    "--conf spark.hadoop.fs.s3a.aws.credentials.provider=com.amazonaws.auth.EnvironmentVariableCredentialsProvider "
     "--conf spark.hadoop.fs.s3a.path.style.access=true "
     "--conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem "
 )
@@ -46,8 +45,8 @@ PACKAGES_COMMON = "io.delta:delta-spark_2.12:3.1.0,org.apache.hadoop:hadoop-aws:
 with DAG(
     dag_id='olist_medallion_lakehouse_pipeline',
     default_args=default_args,
-    description='Automated End-to-End Medallion Lakehouse Pipeline with Quality Gating',
-    schedule_interval='@daily',
+    description='Automated End-to-End Medallion Lakehouse Pipeline with Quality Gating (Manual Trigger / On-Demand)',
+    schedule_interval=None,
     catchup=False,
     tags=['lakehouse', 'medallion', 'great_expectations', 'production'],
 ) as dag:
