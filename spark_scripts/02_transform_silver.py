@@ -1,29 +1,25 @@
 import sys
 import argparse
+import time
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, to_timestamp, lpad, lower, trim, regexp_replace, current_timestamp
 from delta.tables import DeltaTable
-
-def create_spark_session() -> SparkSession:
-    """Initializes PySpark Session configured for Delta Lake, S3, and Postgres."""
-    return SparkSession.builder \
-        .appName("SilverLayerTransformation") \
-        .master("local[*]") \
-        .config("spark.jars.packages", 
-                "io.delta:delta-spark_2.12:3.1.0,"
-                "org.apache.hadoop:hadoop-aws:3.3.4,"
-                "org.postgresql:postgresql:42.6.0") \
-        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension") \
-        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog") \
-        .config("spark.hadoop.fs.s3a.endpoint", "http://minio:9000") \
-        .config("spark.hadoop.fs.s3a.access.key", "admin") \
-        .config("spark.hadoop.fs.s3a.secret.key", "password123") \
-        .config("spark.hadoop.fs.s3a.path.style.access", "true") \
-        .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem") \
-        .getOrCreate()
+from metrics_pusher import push_layer_metrics
 
 # ==========================================
-# HELPER FUNCTIONS (Option A: Metadata Management & Upsert)
+# SPARK SESSION
+# Infrastructure configs (S3, Delta catalog, Master)
+# are injected dynamically via spark-submit.
+# ==========================================
+def create_spark_session() -> SparkSession:
+    return (
+        SparkSession.builder
+        .appName("OlistSilverTransformation")
+        .getOrCreate()
+    )
+
+# ==========================================
+# HELPER FUNCTIONS
 # ==========================================
 def read_bronze_table(spark: SparkSession, table_name: str):
     """Reads raw Delta Lake table from Bronze layer on MinIO."""
@@ -32,43 +28,44 @@ def read_bronze_table(spark: SparkSession, table_name: str):
 
 def prepare_for_silver(df):
     """
-    Option A: Explicitly strips raw Bronze ingestion metadata 
-    and appends Silver-layer processing metadata.
+    Strips raw Bronze ingestion metadata and appends Silver processing timestamp.
     """
-    bronze_meta_cols = ["_ingested_at", "_source_type", "_source_origin", "_source_file"]
-    df_clean = df.drop(*bronze_meta_cols)
+    bronze_meta_cols = ["_ingested_at", "_source_type", "_source_origin", "_source_file", "_batch_id"]
+    cols_to_drop = [c for c in bronze_meta_cols if c in df.columns]
+    df_clean = df.drop(*cols_to_drop)
     return df_clean.withColumn("_silver_processed_at", current_timestamp())
 
 def upsert_silver_table(spark: SparkSession, df, table_name: str, primary_keys: list):
     """
     Idempotent write into Silver layer via MERGE INTO (Upsert).
-    If target table doesn't exist -> Overwrite / Create.
-    If target table exists -> MERGE on Primary Keys.
+    Ensures input source records are deduplicated by primary keys before MERGE.
     """
     target_path = f"s3a://lakehouse/silver/{table_name}"
     
+    # 1. Universal Deduplication Guardrail: guarantee unique PKs in source batch
+    df_source = df.dropDuplicates(primary_keys)
+
     if DeltaTable.isDeltaTable(spark, target_path):
         target_delta = DeltaTable.forPath(spark, target_path)
-        
         merge_condition = " AND ".join([f"target.{pk} = source.{pk}" for pk in primary_keys])
         
+        # Perform MERGE INTO without blind overwrite fallback
         target_delta.alias("target").merge(
-            df.alias("source"),
+            df_source.alias("source"),
             merge_condition
         ).whenMatchedUpdateAll() \
          .whenNotMatchedInsertAll() \
          .execute()
-        
-        print(f"✅ Upserted (MERGE INTO) into Silver table: {table_name}")
+        print(f"---> Upserted (MERGE INTO) into Silver table: {table_name}")
     else:
-        df.write.format("delta").mode("overwrite").save(target_path)
-        print(f"✅ Initialized & Created Silver table: {table_name}")
+        df_source.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(target_path)
+        print(f"---> Initialized & Created Silver table: {table_name}")
 
 # ==========================================
-# TRANSFORMATION FUNCTIONS FOR EACH TABLE
+# TRANSFORMATION FUNCTIONS
 # ==========================================
 def transform_orders(spark):
-    print("Transforming Orders...")
+    print("\n[START] Silver orders")
     df = read_bronze_table(spark, "orders")
     
     timestamp_cols = [
@@ -80,33 +77,42 @@ def transform_orders(spark):
     for c in timestamp_cols:
         df_cleaned = df_cleaned.withColumn(c, to_timestamp(col(c)))
         
+    # Deduplicate by primary key (order_id)
+    df_cleaned = df_cleaned.dropDuplicates(["order_id"])
+    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "orders", primary_keys=["order_id"])
 
 def transform_order_items(spark):
-    print("Transforming Order Items...")
+    print("\n[START] Silver order_items")
     df = read_bronze_table(spark, "order_items")
     
     df_cleaned = df.withColumn("shipping_limit_date", to_timestamp(col("shipping_limit_date"))) \
                    .withColumn("price", col("price").cast("double")) \
                    .withColumn("freight_value", col("freight_value").cast("double"))
+    
+    # Deduplicate by composite primary key (order_id, order_item_id)
+    df_cleaned = df_cleaned.dropDuplicates(["order_id", "order_item_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "order_items", primary_keys=["order_id", "order_item_id"])
 
 def transform_customers(spark):
-    print("Transforming Customers...")
+    print("\n[START] Silver customers")
     df = read_bronze_table(spark, "customers")
     
     df_cleaned = df.withColumn("customer_zip_code_prefix", lpad(col("customer_zip_code_prefix").cast("string"), 5, "0")) \
                    .withColumn("customer_city", lower(trim(col("customer_city")))) \
                    .withColumn("customer_state", lower(trim(col("customer_state"))))
+    
+    # Deduplicate by primary key (customer_id)
+    df_cleaned = df_cleaned.dropDuplicates(["customer_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "customers", primary_keys=["customer_id"])
 
 def transform_geolocation(spark):
-    print("Transforming Geolocation...")
+    print("\n[START] Silver geolocation")
     df = read_bronze_table(spark, "geolocation")
     
     df_cleaned = df.dropDuplicates(["geolocation_zip_code_prefix", "geolocation_lat", "geolocation_lng"])
@@ -118,14 +124,14 @@ def transform_geolocation(spark):
         df_cleaned
         .withColumn("geolocation_city", trim(lower(col("geolocation_city"))))
         .withColumn("geolocation_state", trim(lower(col("geolocation_state"))))
-        .dropDuplicates(["geolocation_zip_code_prefix"])
+        .dropDuplicates(["geolocation_zip_code_prefix"])  # Primary key deduplication
     )
 
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "geolocation", primary_keys=["geolocation_zip_code_prefix"])
 
 def transform_order_payments(spark):
-    print("Transforming Order Payments...")
+    print("\n[START] Silver order_payments")
     df = read_bronze_table(spark, "order_payments")
 
     payment_mapping = {
@@ -135,20 +141,22 @@ def transform_order_payments(spark):
     }
     df_cleaned = df.replace(payment_mapping, subset=["payment_type"])
 
-    # Remove orphan records not present in Orders
     df_orders = spark.read.format("delta").load("s3a://lakehouse/silver/orders").select("order_id")
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
+
+    # Deduplicate by composite primary key (order_id, payment_sequential)
+    df_cleaned = df_cleaned.dropDuplicates(["order_id", "payment_sequential"])
 
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "order_payments", primary_keys=["order_id", "payment_sequential"])
 
 def transform_order_reviews(spark):
-    print("Transforming Order Reviews...")
+    print("\n[START] Silver order_reviews")
     df = read_bronze_table(spark, "order_reviews")
 
     df_cleaned = (
         df.dropna(subset=["review_id", "order_id"])
-        .dropDuplicates(["review_id"])
+        .dropDuplicates(["review_id", "order_id"])  # Primary key deduplication
         .withColumn("review_creation_date", to_timestamp(col("review_creation_date")))
         .withColumn("review_answer_timestamp", to_timestamp(col("review_answer_timestamp")))
         .withColumn("review_score", col("review_score").cast("int"))
@@ -160,10 +168,10 @@ def transform_order_reviews(spark):
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
 
     df_silver = prepare_for_silver(df_cleaned)
-    upsert_silver_table(spark, df_silver, "order_reviews", primary_keys=["review_id"])
+    upsert_silver_table(spark, df_silver, "order_reviews", primary_keys=["review_id", "order_id"])
 
 def transform_category_translation(spark):
-    print("Transforming Category Translations...")
+    print("\n[START] Silver product_category_translation")
     df = read_bronze_table(spark, "product_category_translation")
     
     columns_to_clean = ["product_category_name", "product_category_name_english"]
@@ -171,11 +179,14 @@ def transform_category_translation(spark):
     for c in columns_to_clean:
         df_cleaned = df_cleaned.withColumn(c, regexp_replace(col(c), "_", " "))
         
+    # Deduplicate by primary key (product_category_name)
+    df_cleaned = df_cleaned.dropDuplicates(["product_category_name"])
+        
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "product_category_translation", primary_keys=["product_category_name"])
 
 def transform_products(spark):
-    print("Transforming Products...")
+    print("\n[START] Silver products")
     df = read_bronze_table(spark, "products")
 
     df_cleaned = (
@@ -192,16 +203,22 @@ def transform_products(spark):
     df_cleaned = df_cleaned.join(df_translation, on="product_category_name", how="left")
     df_cleaned = df_cleaned.fillna({"product_category_name_english": "unknown"})
 
+    # Deduplicate by primary key (product_id)
+    df_cleaned = df_cleaned.dropDuplicates(["product_id"])
+
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "products", primary_keys=["product_id"])
 
 def transform_sellers(spark):
-    print("Transforming Sellers...")
+    print("\n[START] Silver sellers")
     df = read_bronze_table(spark, "sellers")
     
     df_cleaned = df.withColumn("seller_zip_code_prefix", lpad(col("seller_zip_code_prefix").cast("string"), 5, "0")) \
                    .withColumn("seller_city", lower(trim(col("seller_city")))) \
                    .withColumn("seller_state", lower(trim(col("seller_state"))))
+                   
+    # Deduplicate by primary key (seller_id)
+    df_cleaned = df_cleaned.dropDuplicates(["seller_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "sellers", primary_keys=["seller_id"])
@@ -220,37 +237,67 @@ if __name__ == "__main__":
 
     table_arg = args.table.lower()
 
-    if table_arg == "orders":
-        transform_orders(spark)
-    elif table_arg == "order_items":
-        transform_order_items(spark)
-    elif table_arg == "customers":
-        transform_customers(spark)
-    elif table_arg == "geolocation":
-        transform_geolocation(spark)
-    elif table_arg == "order_payments":
-        transform_order_payments(spark)
-    elif table_arg == "order_reviews":
-        transform_order_reviews(spark)
-    elif table_arg == "products":
-        transform_products(spark)
-    elif table_arg == "sellers":
-        transform_sellers(spark)
-    elif table_arg == "translation":
-        transform_category_translation(spark)
-    elif table_arg == "all":
-        # Order matters due to foreign key dependencies
-        transform_orders(spark)
-        transform_order_items(spark)
-        transform_customers(spark)
-        transform_geolocation(spark)
-        transform_category_translation(spark)
-        transform_products(spark)
-        transform_sellers(spark)
-        transform_order_payments(spark)
-        transform_order_reviews(spark)
-    else:
-        print(f"❌ Unknown table parameter: {args.table}")
+    try:
+        start_time = time.time()
 
-    print("\n🎉 Silver Layer Transformation Completed Successfully!")
-    spark.stop()
+        if table_arg == "orders":
+            transform_orders(spark)
+        elif table_arg == "order_items":
+            transform_order_items(spark)
+        elif table_arg == "customers":
+            transform_customers(spark)
+        elif table_arg == "geolocation":
+            transform_geolocation(spark)
+        elif table_arg == "order_payments":
+            transform_order_payments(spark)
+        elif table_arg == "order_reviews":
+            transform_order_reviews(spark)
+        elif table_arg == "products":
+            transform_products(spark)
+        elif table_arg == "sellers":
+            transform_sellers(spark)
+        elif table_arg == "translation":
+            transform_category_translation(spark)
+        elif table_arg == "all":
+            # Execution order preserves foreign key dependencies
+            transform_orders(spark)
+            transform_order_items(spark)
+            transform_customers(spark)
+            transform_geolocation(spark)
+            transform_category_translation(spark)
+            transform_products(spark)
+            transform_sellers(spark)
+            transform_order_payments(spark)
+            transform_order_reviews(spark)
+        else:
+            raise ValueError(f"Unknown table parameter: {args.table}")
+
+        # --- NEW: Collect row counts and push metrics to Pushgateway ---
+        elapsed_seconds = time.time() - start_time
+        if table_arg == "all":
+            silver_tables = [
+                "orders", "order_items", "customers", "geolocation",
+                "product_category_translation", "products", "sellers",
+                "order_payments", "order_reviews"
+            ]
+        elif table_arg == "translation":
+            silver_tables = ["product_category_translation"]
+        else:
+            silver_tables = [table_arg]
+
+        table_counts = {
+            t: spark.read.format("delta").load(f"s3a://lakehouse/silver/{t}").count()
+            for t in silver_tables
+        }
+        push_layer_metrics("silver", "transform_silver", table_counts, elapsed_seconds)
+        # ---------------------------------------------------------------
+
+        print("\n==========================================")
+        print("   SILVER TRANSFORMATION COMPLETED")
+        print("==========================================")
+    except Exception as error:
+        print("\n[FAILED] Silver transformation failed.")
+        print(error)
+        raise
+    finally:
+        spark.stop()

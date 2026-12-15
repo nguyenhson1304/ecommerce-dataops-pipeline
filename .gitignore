@@ -1,25 +1,6 @@
 ui.txt
 logs
 
-# ==========================================
-# TERRAFORM IGNORES
-# ==========================================
-# Ignore local state files (Contains sensitive infrastructure metadata & secrets!)
-*.tfstate
-*.tfstate.*
-*.tfstate.backup
-
-# Ignore local Terraform directory containing downloaded provider plugins (like aminueza/minio)
-.terraform/
-
-# Ignore local variables containing plain-text passwords or secret keys
-terraform.tfvars
-*.tfvars.json
-
-# Ignore local plan files or crash logs
-*.tfplan
-crash.log
-
 # data
 data/
 
@@ -27,5 +8,18 @@ data/
 notebooks/
 
 # Hoặc bỏ qua tất cả file .ipynb ở bất cứ đâu
+spark_scripts/check_metadata.py
+
+
+# Graphify generated files
+graphify-out/
+
+# Environment & Secrets
+.env
+
+# Agent configuration
+.agents/
+# Python cache
+__pycache__/
+*.pyc
 *.ipynb
-.ipynb_checkpoints/

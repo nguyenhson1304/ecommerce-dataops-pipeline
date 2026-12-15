@@ -1,0 +1,24 @@
+FROM apache/spark:3.5.1
+
+USER root
+
+# Keep numerical libraries compatible with Python 3.8.
+RUN pip install --no-cache-dir \
+    "numpy<2.0.0" \
+    "pandas<2.1.0" \
+    "scipy<1.11.0"
+
+# Pin Notebook to version 6 to avoid the newer JupyterLab dependency issue.
+# Let pip install the remaining Great Expectations dependencies normally.
+RUN pip install --no-cache-dir \
+    "notebook>=6.4.10,<7.0.0" \
+    "great_expectations==0.18.12" \
+    "prometheus-client==0.20.0"
+
+# Detect dependency conflicts during the build.
+RUN pip check
+
+# Ensure Spark Ivy cache directory exists and is writable by the spark user
+RUN mkdir -p /tmp/spark-ivy/cache /tmp/spark-ivy/jars && chown -R spark:spark /tmp/spark-ivy
+
+USER spark
