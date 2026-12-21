@@ -18,4 +18,7 @@ RUN pip install --no-cache-dir \
 # Detect dependency conflicts during the build.
 RUN pip check
 
+# Ensure Spark Ivy cache directory exists and is writable by the spark user
+RUN mkdir -p /tmp/spark-ivy/cache /tmp/spark-ivy/jars && chown -R spark:spark /tmp/spark-ivy
+
 USER spark

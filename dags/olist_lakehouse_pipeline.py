@@ -12,6 +12,9 @@ from airflow import DAG
 from airflow.operators.bash import BashOperator
 from airflow.operators.empty import EmptyOperator
 
+# Import Telegram Alerting Callbacks
+from telegram_alert import send_telegram_failure_alert, send_telegram_success_alert
+
 default_args = {
     'owner': 'dataops_team',
     'depends_on_past': False,
@@ -20,6 +23,7 @@ default_args = {
     'email_on_retry': False,
     'retries': 1,
     'retry_delay': timedelta(minutes=2),
+    'on_failure_callback': send_telegram_failure_alert,
 }
 
 SPARK_SUBMIT_BASE = (
@@ -30,8 +34,7 @@ SPARK_SUBMIT_BASE = (
     "--conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension "
     "--conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog "
     "--conf spark.hadoop.fs.s3a.endpoint=http://minio:9000 "
-    "--conf spark.hadoop.fs.s3a.access.key=admin "
-    "--conf spark.hadoop.fs.s3a.secret.key=password123 "
+    "--conf spark.hadoop.fs.s3a.aws.credentials.provider=com.amazonaws.auth.EnvironmentVariableCredentialsProvider "
     "--conf spark.hadoop.fs.s3a.path.style.access=true "
     "--conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem "
 )
@@ -42,8 +45,8 @@ PACKAGES_COMMON = "io.delta:delta-spark_2.12:3.1.0,org.apache.hadoop:hadoop-aws:
 with DAG(
     dag_id='olist_medallion_lakehouse_pipeline',
     default_args=default_args,
-    description='Automated End-to-End Medallion Lakehouse Pipeline with Quality Gating',
-    schedule_interval='@daily',
+    description='Automated End-to-End Medallion Lakehouse Pipeline with Quality Gating (Manual Trigger / On-Demand)',
+    schedule_interval=None,
     catchup=False,
     tags=['lakehouse', 'medallion', 'great_expectations', 'production'],
 ) as dag:
@@ -109,9 +112,10 @@ with DAG(
         bash_command=cmd_quality_gold
     )
 
-    # Task 6: Hoàn thành pipeline thành công
+    # Task 6: Hoàn thành pipeline thành công (gửi thông báo Telegram tổng kết)
     task_end = EmptyOperator(
-        task_id='end_pipeline_success'
+        task_id='end_pipeline_success',
+        on_success_callback=send_telegram_success_alert,
     )
 
     # Định nghĩa luồng chạy có kiểm soát chất lượng

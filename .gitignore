@@ -14,6 +14,9 @@ spark_scripts/check_metadata.py
 # Graphify generated files
 graphify-out/
 
+# Environment & Secrets
+.env
+
 # Agent configuration
 .agents/
 # Python cache
