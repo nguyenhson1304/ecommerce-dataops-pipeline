@@ -110,3 +110,61 @@ def push_layer_metrics(layer: str, job_name: str, table_counts: dict, duration_s
         print(f"[METRICS] Successfully pushed {layer} metrics to {PUSHGATEWAY_URL}")
     except Exception as exc:
         print(f"[METRICS WARNING] Could not push {layer} metrics to Pushgateway: {exc}")
+        
+
+def push_reconciliation_metrics(recon_results: list):
+  """
+    Pushes Silver-vs-Gold cross-layer reconciliation metrics to Pushgateway.
+    recon_results format:
+    [
+        {"check": "orders_row_count", "silver_val": 99441, "gold_val": 99441, "diff": 0, "passed": 1},
+        {"check": "items_total_price", "silver_val": 13591643.7, "gold_val": 13591643.7, "diff": 0.0, "passed": 1},
+    ]
+    """
+  registry = CollectorRegistry()
+
+  g_silver = Gauge(
+      "dataops_recon_silver_value",
+      "Silver layer metric value",
+      ["check"],
+      registry=registry,
+  )
+  g_gold = Gauge(
+      "dataops_recon_gold_value",
+      "Gold layer metric value",
+      ["check"],
+      registry=registry,
+  )
+  g_diff = Gauge(
+      "dataops_recon_diff",
+      "Absolute difference between Silver and Gold",
+      ["check"],
+      registry=registry,
+  )
+  g_passed = Gauge(
+      "dataops_recon_passed",
+      "Reconciliation status (1 = PASS, 0 = FAIL)",
+      ["check"],
+      registry=registry,
+  )
+
+  for r in recon_results:
+    chk = r["check"]
+    g_silver.labels(check=chk).set(r["silver_val"])
+    g_gold.labels(check=chk).set(r["gold_val"])
+    g_diff.labels(check=chk).set(r["diff"])
+    g_passed.labels(check=chk).set(r["passed"])
+
+  try:
+    push_to_gateway(
+        PUSHGATEWAY_URL,
+        job="olist_reconciliation",
+        grouping_key={"layer": "reconciliation"},
+        registry=registry,
+    )
+    print(
+        "[METRICS] Successfully pushed Reconciliation metrics to"
+        f" {PUSHGATEWAY_URL}"
+    )
+  except Exception as exc:
+    print(f"[METRICS WARNING] Could not push Reconciliation metrics: {exc}")
