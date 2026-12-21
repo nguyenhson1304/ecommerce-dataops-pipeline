@@ -178,6 +178,8 @@ services:
       - '--persistence.interval=1m'
     ports:
       - "9091:9091"
+    volumes:
+      - pushgateway_data:/pushgateway
     restart: always
 
   statsd-exporter:

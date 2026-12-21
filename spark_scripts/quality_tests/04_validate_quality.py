@@ -3,13 +3,17 @@ import sys
 import time
 import argparse
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import sum as spark_sum
+from pyspark.sql.functions import col, sum as spark_sum, explode, split, trim
 from great_expectations.dataset import SparkDFDataset
 from expectations_config import SILVER_EXPECTATIONS, GOLD_EXPECTATIONS
 
 # Allow importing metrics_pusher from parent directory (/opt/spark/spark_scripts)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from metrics_pusher import push_dq_metrics, push_reconciliation_metrics
+from metrics_pusher import (
+    push_dq_metrics,
+    push_reconciliation_metrics,
+    ALL_ISSUE_CODES,
+)
 
 
 def create_spark_session() -> SparkSession:
@@ -63,6 +67,89 @@ def validate_table(spark: SparkSession, layer: str, table_name: str, rules: list
     }
 
 
+def compute_silver_dq_summary(spark: SparkSession, silver_ge_passed: bool) -> dict:
+    """
+    Builds the dq_summary dict required by metrics_pusher.push_dq_metrics()
+    from silver.orders (including hard-gate invariants and optional _dq_is_verified / _dq_issues flags).
+    """
+    orders_df = spark.read.format("delta").load("s3a://lakehouse/silver/orders")
+    total_orders = orders_df.count()
+    cols = set(orders_df.columns)
+
+    # 3 hard-gate invariants required by Quoc's spec
+    approved_before_purchase = orders_df.filter(
+        col("order_approved_at").isNotNull()
+        & col("order_purchase_timestamp").isNotNull()
+        & (col("order_approved_at") < col("order_purchase_timestamp"))
+    ).count()
+
+    delivered_before_purchase = orders_df.filter(
+        col("order_delivered_customer_date").isNotNull()
+        & col("order_purchase_timestamp").isNotNull()
+        & (col("order_delivered_customer_date") < col("order_purchase_timestamp"))
+    ).count()
+
+    hard_gate_violations = {
+        "table_not_empty": 0 if total_orders > 0 else 1,
+        "approved_not_before_purchase": approved_before_purchase,
+        "delivered_not_before_purchase": delivered_before_purchase,
+    }
+
+    has_dq_flags = "_dq_is_verified" in cols and "_dq_issues" in cols
+    anomaly_counts = {code: 0 for code in ALL_ISSUE_CODES}
+
+    if has_dq_flags:
+        verified_orders = orders_df.filter(col("_dq_is_verified") == True).count()
+        unverified_orders = orders_df.filter(col("_dq_is_verified") == False).count()
+        null_flag_rows = orders_df.filter(col("_dq_is_verified").isNull()).count()
+        inconsistent_flag_rows = orders_df.filter(
+            ((col("_dq_is_verified") == True) & col("_dq_issues").isNotNull() & (col("_dq_issues") != ""))
+            | ((col("_dq_is_verified") == False) & (col("_dq_issues").isNull() | (col("_dq_issues") == "")))
+        ).count()
+
+        # Count occurrences of each issue code (handles comma-separated string or array)
+        issue_field_type = dict(orders_df.dtypes).get("_dq_issues", "string")
+        if issue_field_type.startswith("array"):
+            exploded = orders_df.select(explode(col("_dq_issues")).alias("issue_code"))
+        else:
+            exploded = (
+                orders_df.filter(col("_dq_issues").isNotNull() & (col("_dq_issues") != ""))
+                .select(explode(split(col("_dq_issues"), ",")).alias("issue_code"))
+            )
+
+        for row in exploded.select(trim(col("issue_code")).alias("issue_code")).groupBy("issue_code").count().collect():
+            code = row["issue_code"]
+            if code in anomaly_counts:
+                anomaly_counts[code] = int(row["count"])
+    else:
+        print(
+            "[DQ NOTE] Columns '_dq_is_verified' / '_dq_issues' not yet present in silver.orders; "
+            "defaulting verified_orders=total_orders and anomaly_counts=0."
+        )
+        verified_orders = total_orders
+        unverified_orders = 0
+        null_flag_rows = 0
+        inconsistent_flag_rows = 0
+
+    verified_rate = (verified_orders / total_orders * 100.0) if total_orders > 0 else 0.0
+    gate_passed = (
+        silver_ge_passed
+        and all(v == 0 for v in hard_gate_violations.values())
+    )
+
+    return {
+        "gate_passed": gate_passed,
+        "total_orders": total_orders,
+        "verified_orders": verified_orders,
+        "unverified_orders": unverified_orders,
+        "verified_rate": verified_rate,
+        "null_flag_rows": null_flag_rows,
+        "inconsistent_flag_rows": inconsistent_flag_rows,
+        "hard_gate_violations": hard_gate_violations,
+        "anomaly_counts": anomaly_counts,
+    }
+
+
 def run_reconciliation(spark: SparkSession) -> tuple:
     """
     Cross-layer reconciliation between Silver and Gold:
@@ -79,14 +166,12 @@ def run_reconciliation(spark: SparkSession) -> tuple:
     s_items = spark.read.format("delta").load("s3a://lakehouse/silver/order_items")
     g_items = spark.read.format("delta").load("s3a://lakehouse/gold/fact_order_items")
 
-    # Row counts
     s_orders_cnt = s_orders.count()
     g_orders_cnt = g_orders.count()
 
     s_items_cnt = s_items.count()
     g_items_cnt = g_items.count()
 
-    # Financial totals
     s_sums = s_items.agg(
         spark_sum("price").alias("p"),
         spark_sum("freight_value").alias("f")
@@ -187,6 +272,14 @@ def main():
                 print(f"   [!] Violated: {f['rule']} on '{f['column']}' (Invalid rows: {f['unexpected_count']})")
     print("======================================================================")
 
+    # Build Silver DQ business-trust summary while Spark is still active
+    dq_summaries = {}
+    if "silver" in layers_to_run:
+        silver_ge_passed = all(r["success"] for r in summary_results if r["layer"] == "silver")
+        dq_summaries["silver"] = compute_silver_dq_summary(spark, silver_ge_passed)
+        if not dq_summaries["silver"]["gate_passed"]:
+            overall_passed = False
+
     # Run Cross-Layer Reconciliation when validating Gold or All tables
     recon_results = []
     if args.layer in ("gold", "all") and args.table == "all":
@@ -196,13 +289,12 @@ def main():
 
     spark.stop()
 
-    # Push DQ metrics to Pushgateway grouped by layer (using accurate per-layer duration)
-    for layer in layers_to_run:
-        layer_results = [r for r in summary_results if r["layer"] == layer]
+    # Push Silver DQ metrics using the new schema (skip pushing Gold DQ per Quoc's spec)
+    if "silver" in dq_summaries:
         push_dq_metrics(
-            layer=layer,
-            summary_results=layer_results,
-            duration_seconds=layer_durations[layer]
+            layer="silver",
+            dq_summary=dq_summaries["silver"],
+            duration_seconds=layer_durations["silver"],
         )
 
     # Push Reconciliation metrics if executed

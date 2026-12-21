@@ -1,7 +1,7 @@
 import argparse
 import time
 from pyspark.sql import SparkSession, Window
-from metrics_pusher import push_layer_metrics
+from metrics_pusher import push_layer_metrics, collect_delta_storage_stats
 from pyspark.sql.functions import (
     avg,
     coalesce,
@@ -90,7 +90,6 @@ def transform_dim_customers(spark):
 
     customers = read_silver_table(spark, "customers")
 
-    # Tính tọa độ tâm (Centroid) đại diện cho từng vùng zip code để tránh fan-out
     geolocation = (
         read_silver_table(spark, "geolocation")
         .groupBy("geolocation_zip_code_prefix")
@@ -174,7 +173,6 @@ def transform_dim_sellers(spark):
 
     sellers = read_silver_table(spark, "sellers")
 
-    # Tính tọa độ tâm (Centroid) đại diện cho từng vùng zip code người bán
     geolocation = (
         read_silver_table(spark, "geolocation")
         .groupBy("geolocation_zip_code_prefix")
@@ -216,7 +214,6 @@ def transform_dim_sellers(spark):
 def transform_dim_date(spark):
     print("\n[START] Gold dim_date")
 
-    # 1. Dải ngày từ 2015 đến 2020 tránh lỗi Orphan Key cho các đơn giao trễ sang 2019
     df = spark.sql("""
         SELECT explode(
             sequence(
@@ -252,7 +249,6 @@ def transform_dim_date(spark):
         )
     )
 
-    # 2. Dòng mặc định date_key = -1 đại diện cho Unknown/Missing date (Chuẩn Kimball)
     unknown_row = spark.sql("""
         SELECT
             -1 AS date_key,
@@ -290,7 +286,6 @@ def transform_fact_orders(spark):
     payments = read_silver_table(spark, "order_payments")
     reviews = read_silver_table(spark, "order_reviews")
 
-    # 1. Gom nhóm thanh toán: đảm bảo đúng 1 dòng / order_id
     payments_agg = (
         payments.groupBy("order_id")
         .agg(
@@ -299,7 +294,6 @@ def transform_fact_orders(spark):
         )
     )
 
-    # 2. Lọc 1 đánh giá mới nhất cho mỗi đơn hàng
     review_window = (
         Window.partitionBy("order_id")
         .orderBy(
@@ -316,7 +310,6 @@ def transform_fact_orders(spark):
         .select("order_id", col("review_score").cast("int"))
     )
 
-    # 3. Join và tính toán các chỉ số giao hàng (Bảo vệ Foreign Key không bị Null)
     df_gold = (
         orders
         .join(payments_agg, on="order_id", how="left")
@@ -458,19 +451,15 @@ if __name__ == "__main__":
         elif table_arg == "fact_order_items":
             transform_fact_order_items(spark)
         elif table_arg == "all":
-            # Dimensions
             transform_dim_customers(spark)
             transform_dim_products(spark)
             transform_dim_sellers(spark)
             transform_dim_date(spark)
-
-            # Facts
             transform_fact_orders(spark)
             transform_fact_order_items(spark)
         else:
             raise ValueError(f"Unknown table: {args.table}")
 
-        # --- NEW: Collect row counts and push metrics to Pushgateway ---
         elapsed_seconds = time.time() - start_time
         gold_tables = [
             "dim_customers", "dim_products", "dim_sellers",
@@ -481,8 +470,8 @@ if __name__ == "__main__":
             t: spark.read.format("delta").load(f"{GOLD_BASE_PATH}/{t}").count()
             for t in gold_tables
         }
-        push_layer_metrics("gold", "transform_gold", table_counts, elapsed_seconds)
-        # ---------------------------------------------------------------
+        delta_stats = collect_delta_storage_stats(spark, GOLD_BASE_PATH, gold_tables)
+        push_layer_metrics("gold", "transform_gold", table_counts, elapsed_seconds, delta_stats=delta_stats)
 
         print("\n==========================================")
         print("      GOLD TRANSFORMATION COMPLETED")
