@@ -205,7 +205,8 @@
                 "value": 100
               }
             ]
-          }
+          },
+          "unit": "percent"
         },
         "overrides": []
       },
@@ -852,7 +853,8 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "fixedColor": "semi-dark-blue",
+            "mode": "fixed"
           },
           "thresholds": {
             "mode": "absolute",
@@ -1350,6 +1352,6 @@
   "timezone": "browser",
   "title": "Unified Dashboard",
   "uid": "adpcvvl",
-  "version": 20,
+  "version": 22,
   "weekStart": ""
 }
