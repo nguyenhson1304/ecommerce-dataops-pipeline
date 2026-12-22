@@ -1,35 +1,76 @@
 {
-  "id": null,
-  "uid": "olist-lakehouse-ops",
-  "title": "Olist Data Lakehouse - Operations & Data Quality",
-  "tags": [
-    "olist",
-    "lakehouse",
-    "dataops",
-    "delta-lake"
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "prometheus",
+      "description": "",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
   ],
-  "timezone": "browser",
-  "schemaVersion": 39,
-  "version": 4,
-  "refresh": "15s",
-  "editable": true,
-  "graphTooltip": 1,
-  "time": {
-    "from": "now-1h",
-    "to": "now"
-  },
+  "__elements": {},
+  "__requires": [
+    {
+      "type": "panel",
+      "id": "bargauge",
+      "name": "Bar gauge",
+      "version": ""
+    },
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "13.1.1"
+    },
+    {
+      "type": "datasource",
+      "id": "prometheus",
+      "name": "Prometheus",
+      "version": "1.0.0"
+    },
+    {
+      "type": "panel",
+      "id": "stat",
+      "name": "Stat",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "table",
+      "name": "Table",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    }
+  ],
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
   },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
   "links": [],
-  "templating": {
-    "list": []
-  },
+  "liveNow": false,
   "panels": [
     {
-      "id": 100,
-      "type": "row",
-      "title": "Data Quality & Business Trust",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -37,67 +78,66 @@
         "x": 0,
         "y": 0
       },
-      "panels": []
+      "id": 16,
+      "title": "Data Quality & Business Trust",
+      "type": "row"
     },
     {
-      "id": 2,
-      "type": "stat",
-      "title": "Silver Hard Gate Status",
-      "description": "Cổng chặn cứng sau Silver (table_not_empty, approved >= purchase, delivered >= purchase).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 4,
-        "x": 0,
-        "y": 1
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "FAILED",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "PASSED",
-                  "color": "green",
-                  "index": 1
-                }
-              }
-            }
-          ],
           "color": {
             "mode": "thresholds"
           },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "index": 1,
+                  "text": "FAILED"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "PASSED"
+                }
+              },
+              "type": "value"
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
-                "value": null
+                "color": "green",
+                "value": 0
               },
               {
-                "color": "green",
-                "value": 1
+                "color": "red",
+                "value": 80
               }
             ]
           }
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
       "options": {
         "colorMode": "value",
-        "graphMode": "none",
+        "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -105,65 +145,84 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_dq_gate_passed{layer=\"silver\"}",
-          "format": "time_series",
           "legendFormat": "__auto",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Silver Hard Gate Status",
+      "type": "stat"
     },
     {
-      "id": 3,
-      "type": "stat",
-      "title": "Verified Orders Rate (%)",
-      "description": "Tỷ lệ đơn hàng sạch nghiệp vụ (_dq_is_verified = true). Màu trung tính để không bịa ngưỡng.",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 4,
-        "x": 4,
-        "y": 1
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
-          "mappings": [],
-          "decimals": 2,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "semi-dark-blue"
+            "mode": "thresholds"
           },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "index": 1,
+                  "text": "FAILED"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "PASSED"
+                }
+              },
+              "type": "value"
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "semi-dark-blue",
-                "value": null
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "#2a75bd",
+                "value": 100
               }
             ]
-          }
+          },
+          "unit": "percent"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "id": 3,
       "options": {
         "colorMode": "value",
-        "graphMode": "none",
+        "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -171,44 +230,35 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "showPercentChange": false,
+        "text": {},
+        "textMode": "auto",
+        "wideLayout": true
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_dq_verified_rate{layer=\"silver\"}",
-          "format": "time_series",
           "legendFormat": "__auto",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Verified Orders Rate (%)",
+      "type": "stat"
     },
     {
-      "id": 5,
-      "type": "stat",
-      "title": "Unverified Orders Count",
-      "description": "Số đơn hàng duy nhất bị gắn cờ bất thường (giữ lại tại Silver để truy vết, không xóa).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 4,
-        "x": 8,
-        "y": 1
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "mappings": [],
-          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
@@ -217,7 +267,7 @@
             "steps": [
               {
                 "color": "green",
-                "value": null
+                "value": 0
               },
               {
                 "color": "orange",
@@ -228,11 +278,19 @@
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "id": 4,
       "options": {
         "colorMode": "value",
-        "graphMode": "none",
+        "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -240,62 +298,77 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_dq_unverified_orders{layer=\"silver\"}",
-          "format": "time_series",
           "legendFormat": "__auto",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Unverified Orders Count",
+      "type": "stat"
     },
     {
-      "id": 4,
-      "type": "bargauge",
-      "title": "Business Anomalies by Issue Code",
-      "description": "Phân rã số lượt vi phạm theo 6 mã lỗi nghiệp vụ thật của Olist (explode _dq_issues).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 12,
-        "x": 12,
-        "y": 1
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "orange"
+            "mode": "thresholds"
           },
           "thresholds": {
-            "mode": "absolute",
+            "mode": "percentage",
             "steps": [
               {
+                "color": "green",
+                "value": 0
+              },
+              {
                 "color": "orange",
-                "value": null
+                "value": 60
+              },
+              {
+                "color": "red",
+                "value": 80
               }
             ]
-          },
-          "mappings": []
+          }
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "id": 5,
       "options": {
-        "displayMode": "gradient",
+        "displayMode": "basic",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "overflow": "ellipsis",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "auto",
         "orientation": "horizontal",
         "reduceOptions": {
           "calcs": [
@@ -305,77 +378,88 @@
           "values": false
         },
         "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "auto",
-        "sizing": "auto"
+        "sizing": "auto",
+        "valueMode": "color"
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_dq_anomaly_count{layer=\"silver\"}",
-          "format": "time_series",
           "legendFormat": "{{issue_code}}",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Business Anomalies by Issue Code",
+      "type": "bargauge"
     },
     {
-      "id": 200,
-      "type": "row",
-      "title": "Medallion Throughput & Row Progression",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 19
       },
-      "panels": []
+      "id": 17,
+      "title": "Medallion Throughput & Row Progression",
+      "type": "row"
     },
     {
-      "id": 6,
-      "type": "bargauge",
-      "title": "Incremental Rows Ingested per Cycle",
-      "description": "Số dòng mới nạp vào Bronze ở chu kỳ gần nhất (chứng minh Watermark + left_anti).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 6,
-        "x": 0,
-        "y": 8
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "semi-dark-blue"
+            "mode": "thresholds"
           },
           "thresholds": {
-            "mode": "absolute",
+            "mode": "percentage",
             "steps": [
               {
-                "color": "semi-dark-blue",
-                "value": null
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 60
+              },
+              {
+                "color": "red",
+                "value": 80
               }
             ]
-          },
-          "mappings": []
+          }
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "id": 6,
       "options": {
-        "displayMode": "gradient",
+        "displayMode": "basic",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "overflow": "ellipsis",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "auto",
         "orientation": "horizontal",
         "reduceOptions": {
           "calcs": [
@@ -385,64 +469,76 @@
           "values": false
         },
         "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "auto",
-        "sizing": "auto"
+        "sizing": "auto",
+        "valueMode": "color"
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_bronze_rows_ingested",
-          "format": "time_series",
           "legendFormat": "{{table}}",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Incremental Rows Ingested per Cycle",
+      "type": "bargauge"
     },
     {
-      "id": 9,
-      "type": "bargauge",
-      "title": "Bronze Layer Data Volume",
-      "description": "Tổng số bản ghi tích lũy ở tầng Bronze (mốc đối soát gốc).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 6,
-        "x": 6,
-        "y": 8
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "semi-dark-blue"
+            "mode": "thresholds"
           },
           "thresholds": {
-            "mode": "absolute",
+            "mode": "percentage",
             "steps": [
               {
-                "color": "semi-dark-blue",
-                "value": null
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 60
+              },
+              {
+                "color": "red",
+                "value": 80
               }
             ]
-          },
-          "mappings": []
+          }
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "id": 9,
       "options": {
-        "displayMode": "gradient",
+        "displayMode": "basic",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "overflow": "ellipsis",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "auto",
         "orientation": "horizontal",
         "reduceOptions": {
           "calcs": [
@@ -452,64 +548,76 @@
           "values": false
         },
         "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "auto",
-        "sizing": "auto"
+        "sizing": "auto",
+        "valueMode": "color"
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_bronze_total_rows",
-          "format": "time_series",
           "legendFormat": "{{table}}",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Bronze Layer Data Volume",
+      "type": "bargauge"
     },
     {
-      "id": 7,
-      "type": "bargauge",
-      "title": "Silver Layer Data Volume",
-      "description": "Tổng số bản ghi chuẩn hóa ở tầng Silver (chứng minh Idempotency khi chạy lại không nhân đôi).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 6,
-        "x": 12,
-        "y": 8
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "semi-dark-blue"
+            "mode": "thresholds"
           },
           "thresholds": {
-            "mode": "absolute",
+            "mode": "percentage",
             "steps": [
               {
-                "color": "semi-dark-blue",
-                "value": null
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 60
+              },
+              {
+                "color": "red",
+                "value": 80
               }
             ]
-          },
-          "mappings": []
+          }
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "id": 7,
       "options": {
-        "displayMode": "gradient",
+        "displayMode": "basic",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "overflow": "ellipsis",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "auto",
         "orientation": "horizontal",
         "reduceOptions": {
           "calcs": [
@@ -519,64 +627,76 @@
           "values": false
         },
         "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "auto",
-        "sizing": "auto"
+        "sizing": "auto",
+        "valueMode": "color"
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_silver_total_rows",
-          "format": "time_series",
           "legendFormat": "{{table}}",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Silver Layer Data Volume",
+      "type": "bargauge"
     },
     {
-      "id": 8,
-      "type": "bargauge",
-      "title": "Gold Star Schema Table Volume",
-      "description": "Tổng số bản ghi 4 Dim + 2 Fact ở tầng Gold (kiểm tra chống fan-out join).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 6,
-        "x": 18,
-        "y": 8
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "semi-dark-blue"
+            "mode": "thresholds"
           },
           "thresholds": {
-            "mode": "absolute",
+            "mode": "percentage",
             "steps": [
               {
-                "color": "semi-dark-blue",
-                "value": null
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 60
+              },
+              {
+                "color": "red",
+                "value": 80
               }
             ]
-          },
-          "mappings": []
+          }
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "id": 8,
       "options": {
-        "displayMode": "gradient",
+        "displayMode": "basic",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "overflow": "ellipsis",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "auto",
         "orientation": "horizontal",
         "reduceOptions": {
           "calcs": [
@@ -586,141 +706,186 @@
           "values": false
         },
         "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "auto",
-        "sizing": "auto"
+        "sizing": "auto",
+        "valueMode": "color"
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_gold_total_rows",
-          "format": "time_series",
           "legendFormat": "{{table}}",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Gold Star Schema Table Volume",
+      "type": "bargauge"
     },
     {
-      "id": 300,
-      "type": "row",
-      "title": "Pipeline Timing & Delta Lake Storage Metadata",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 36
       },
-      "panels": []
+      "id": 18,
+      "title": "Pipeline Timing & Delta Lake Storage Metadata",
+      "type": "row"
     },
     {
-      "id": 10,
-      "type": "timeseries",
-      "title": "Spark ETL & DQ Duration (Seconds)",
-      "description": "Thời gian thực thi lần chạy gần nhất của từng tầng (Pushgateway giữ giá trị cuối giữa các lần chạy).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 16,
-        "x": 0,
-        "y": 16
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
           "color": {
-            "mode": "palette-classic"
+            "mode": "palette-classic",
+            "seriesBy": "max"
           },
           "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.9,
             "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
             "lineInterpolation": "linear",
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "auto",
-            "spanNulls": false
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
           },
-          "mappings": []
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 37
+      },
+      "id": 10,
       "options": {
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
         "legend": {
-          "calcs": [
-            "lastNotNull"
-          ],
+          "calcs": [],
           "displayMode": "list",
+          "enableFacetedFilter": false,
+          "overflow": "ellipsis",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
         }
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_job_duration_seconds",
-          "format": "time_series",
           "legendFormat": "{{stage}} ({{layer}})",
           "range": true,
           "refId": "A"
         }
-      ]
+      ],
+      "title": "Spark ETL & DQ Duration (Seconds)",
+      "type": "timeseries"
     },
     {
-      "id": 16,
-      "type": "stat",
-      "title": "Bronze Latest Order Watermark",
-      "description": "Mốc order_purchase_timestamp lớn nhất đã nạp vào Bronze (dữ liệu lịch sử Olist 2016–2018).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 8,
-        "x": 16,
-        "y": 16
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "dateTimeAsIso",
-          "mappings": [],
           "color": {
-            "mode": "fixed",
-            "fixedColor": "semi-dark-blue"
+            "fixedColor": "semi-dark-blue",
+            "mode": "fixed"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "semi-dark-blue",
-                "value": null
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
               }
             ]
-          }
+          },
+          "unit": "dateTimeAsIso"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 37
+      },
+      "id": 14,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -728,83 +893,67 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
           "expr": "dataops_bronze_watermark_timestamp * 1000",
-          "format": "time_series",
           "legendFormat": "__auto",
-          "range": false,
-          "refId": "A",
-          "instant": true
+          "range": true,
+          "refId": "A"
         }
-      ]
+      ],
+      "title": "Bronze Latest Order Watermark",
+      "type": "stat"
     },
     {
-      "id": 11,
-      "type": "table",
-      "title": "Delta Lake Storage Metadata (_delta_log)",
-      "description": "Metadata vật lý lấy trực tiếp từ DESCRIBE DETAIL / DESCRIBE HISTORY của Delta Lake (gộp gọn từ 3 biểu đồ 24 đường rời).",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 11,
-        "w": 24,
-        "x": 0,
-        "y": 23
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
           "custom": {
             "align": "auto",
             "cellOptions": {
               "type": "auto"
             },
+            "footer": {
+              "reducers": []
+            },
             "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Layer"
-            },
-            "properties": [
-              {
-                "id": "custom.filterable",
-                "value": true
-              },
-              {
-                "id": "custom.width",
-                "value": 110
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Table"
-            },
-            "properties": [
-              {
-                "id": "custom.filterable",
-                "value": true
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Storage Size"
+              "options": "Storage Size",
+              "scope": "series"
             },
             "properties": [
               {
@@ -816,93 +965,102 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Parquet Files"
+              "options": "layer",
+              "scope": "series"
             },
             "properties": [
               {
-                "id": "decimals",
-                "value": 0
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "Delta Version"
+              "options": "table",
+              "scope": "series"
             },
             "properties": [
               {
-                "id": "decimals",
-                "value": 0
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           }
         ]
       },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": [
-          {
-            "displayName": "Layer",
-            "desc": false
-          },
-          {
-            "displayName": "Table",
-            "desc": false
-          }
-        ]
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 45
       },
+      "id": 15,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "sortBy": []
+      },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
+          "exemplar": false,
           "expr": "sum by (layer, table) (dataops_delta_num_files)",
           "format": "table",
           "instant": true,
-          "legendFormat": "",
+          "legendFormat": "__auto",
           "range": false,
           "refId": "A"
         },
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
+          "exemplar": false,
           "expr": "sum by (layer, table) (dataops_delta_size_bytes)",
           "format": "table",
           "instant": true,
-          "legendFormat": "",
+          "legendFormat": "__auto",
           "range": false,
           "refId": "B"
         },
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
+          "exemplar": false,
           "expr": "sum by (layer, table) (dataops_delta_version)",
           "format": "table",
           "instant": true,
-          "legendFormat": "",
+          "legendFormat": "__auto",
           "range": false,
           "refId": "C"
         }
       ],
+      "title": "Delta Lake Storage Metadata (_delta_log)",
       "transformations": [
         {
           "id": "filterFieldsByName",
           "options": {
+            "byVariable": false,
             "include": {
-              "pattern": "^(layer|table|Value.*)$"
+              "names": [
+                "layer",
+                "table",
+                "Value #A",
+                "Value #B",
+                "Value #C"
+              ]
             }
           }
         },
@@ -914,190 +1072,286 @@
           "id": "organize",
           "options": {
             "excludeByName": {},
-            "indexByName": {
-              "layer": 0,
-              "table": 1,
-              "Value #A": 2,
-              "Value #B": 3,
-              "Value #C": 4
-            },
+            "includeByName": {},
+            "indexByName": {},
             "renameByName": {
-              "layer": "Layer",
-              "table": "Table",
               "Value #A": "Parquet Files",
               "Value #B": "Storage Size",
-              "Value #C": "Delta Version"
+              "Value #C": "Delta Version",
+              "layer": "layer",
+              "table": "table"
             }
           }
         }
-      ]
+      ],
+      "type": "table"
     },
     {
-      "id": 400,
-      "type": "row",
-      "title": "Infrastructure Resources (Auxiliary Container Metrics)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 53
       },
-      "panels": []
+      "id": 19,
+      "title": "Infrastructure measures (optional)",
+      "type": "row"
     },
     {
-      "id": 12,
-      "type": "timeseries",
-      "title": "Container CPU Usage (%)",
-      "description": "Giám sát phụ trợ từ cAdvisor (không phải tính năng gốc của Delta Lake). Ngưỡng 85% là heuristic vận hành.",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds",
+            "seriesBy": "last"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 27,
+            "gradientMode": "scheme",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "area"
+            }
+          },
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "#EAB839",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 8,
         "w": 12,
         "x": 0,
-        "y": 35
+        "y": 54
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "auto",
-            "spanNulls": false
-          },
-          "mappings": [],
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 85
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "id": 12,
       "options": {
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
         "legend": {
-          "calcs": [
-            "lastNotNull"
-          ],
+          "calcs": [],
           "displayMode": "list",
+          "enableFacetedFilter": false,
+          "overflow": "ellipsis",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
         }
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "(\n  rate(container_cpu_usage_seconds_total{id=\"/docker\"}[1m])\n  /\n  on() group_left() machine_cpu_cores\n) * 100",
-          "format": "time_series",
-          "legendFormat": "CPU Usage %",
+          "expr": "(\r\n  rate(container_cpu_usage_seconds_total{id=\"/docker\"}[1m])\r\n  /\r\n  on() group_left() machine_cpu_cores\r\n) * 100",
+          "legendFormat": "Docker Stack CPU (%)",
           "range": true,
           "refId": "A"
         }
-      ]
+      ],
+      "title": "Container CPU Usage (%)",
+      "type": "timeseries"
     },
     {
-      "id": 13,
-      "type": "timeseries",
-      "title": "Docker Stack Working Set Memory (%)",
-      "description": "Dùng container_memory_working_set_bytes (đã loại Linux page cache) để theo dõi nguy cơ OOM trên máy Docker cục bộ.",
       "datasource": {
         "type": "prometheus",
-        "uid": "fg4l8x0jrtjpce"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 12,
-        "y": 35
+        "uid": "${DS_PROMETHEUS}"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds",
+            "seriesBy": "last"
           },
           "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
             "drawStyle": "line",
+            "fillOpacity": 27,
+            "gradientMode": "scheme",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
             "lineInterpolation": "linear",
-            "lineWidth": 2,
-            "fillOpacity": 10,
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "showPoints": "auto",
-            "spanNulls": false
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "area"
+            }
           },
-          "mappings": [],
-          "min": 0,
-          "max": 100,
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
                 "color": "green",
-                "value": null
+                "value": 0
+              },
+              {
+                "color": "#EAB839",
+                "value": 70
               },
               {
                 "color": "red",
                 "value": 85
               }
             ]
-          }
+          },
+          "unit": "percent"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 54
+      },
+      "id": 13,
       "options": {
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
         "legend": {
-          "calcs": [
-            "lastNotNull"
-          ],
+          "calcs": [],
           "displayMode": "list",
+          "enableFacetedFilter": false,
+          "overflow": "ellipsis",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
         }
       },
+      "pluginVersion": "13.1.1",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "fg4l8x0jrtjpce"
+            "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "(\n  container_memory_working_set_bytes{id=\"/docker\"}\n  /\n  on() group_left() machine_memory_bytes\n) * 100",
-          "format": "time_series",
-          "legendFormat": "Working Set Memory %",
+          "expr": "(\r\n  container_memory_usage_bytes{id=\"/docker\"}\r\n  /\r\n  on() group_left() machine_memory_bytes\r\n) * 100",
+          "legendFormat": "Docker Stack RAM",
           "range": true,
           "refId": "A"
         }
-      ]
+      ],
+      "title": "Docker Stack Memory Usage",
+      "type": "timeseries"
     }
-  ]
+  ],
+  "preload": false,
+  "refresh": "5s",
+  "schemaVersion": 42,
+  "tags": [],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h",
+      "2h",
+      "1d"
+    ]
+  },
+  "timezone": "browser",
+  "title": "Unified Dashboard",
+  "uid": "adpcvvl",
+  "version": 22,
+  "weekStart": ""
 }
