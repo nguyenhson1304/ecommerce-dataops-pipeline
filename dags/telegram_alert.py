@@ -148,7 +148,7 @@ def _extract_failure_details_from_log(ti, default_msg: str) -> tuple:
             meaningful_errors.append(clean)
 
     if meaningful_errors:
-        tail_err = "\n".join(f"• `{e[:200]}`" for e in meaningful_errors[-3:])
+        tail_err = "\n".join("• `" + e[:200].replace("`", "'") + "`" for e in meaningful_errors[-3:])
         return "Lỗi tiến trình thực thi", tail_err
 
     return "Lỗi thực thi", f"`{default_msg}`"
@@ -176,8 +176,6 @@ def send_telegram_failure_alert(context) -> None:
     # Trích xuất chi tiết lỗi từ file log
     category, detail_content = _extract_failure_details_from_log(ti, error_msg)
 
-    log_url = f"http://localhost:8080/dags/{dag_id}/grid"
-
     message = (
         "🚨 *[DATAOPS ALERT] TASK PIPELINE THẤT BẠI!*\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -188,9 +186,7 @@ def send_telegram_failure_alert(context) -> None:
         f"• *Phân loại:* `{category}`\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "📋 *CHI TIẾT LỖI GHI NHẬN:*\n"
-        f"{detail_content}\n"
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"👉 [Bấm vào đây để xem Log chi tiết trên Airflow]({log_url})"
+        f"{detail_content}"
     )
     send_telegram_message(message)
 
@@ -307,6 +303,17 @@ def _check_docker_resource_red_alerts(duration_sec: float) -> list:
 
     return alerts
 
+def _get_dq_business_summary():
+    """
+    Truy vấn Prometheus lấy tỷ lệ đơn sạch nghiệp vụ và số đơn có cờ bất thường ở tầng Silver.
+    Trả về dòng tóm tắt định dạng Markdown, hoặc None nếu chưa có metric.
+    """
+    rate = _query_prometheus_metric('dataops_dq_verified_rate{layer="silver"}')
+    unverified = _query_prometheus_metric('dataops_dq_unverified_orders{layer="silver"}')
+    if rate is None or unverified is None:
+        return None
+    return f"• *Tỷ lệ đơn sạch nghiệp vụ:* `{rate:.2f}%` ({int(unverified):,} đơn có cờ bất thường)"
+
 def send_telegram_success_alert(context) -> None:
     """Callback kích hoạt khi toàn bộ Pipeline hoàn thành thành công 100%."""
     ti = context.get("task_instance")
@@ -317,6 +324,9 @@ def send_telegram_success_alert(context) -> None:
     # Tính tổng thời gian thực thi của pipeline
     duration_sec, duration_str = _get_execution_duration(context)
 
+    # Lấy tóm tắt chất lượng dữ liệu nghiệp vụ từ Prometheus (nếu có)
+    dq_summary_line = _get_dq_business_summary()
+
     # Kiểm tra xem tài nguyên CPU/RAM Docker có chạm ngưỡng đỏ (>= 85%) hay không
     red_resource_alerts = _check_docker_resource_red_alerts(duration_sec)
 
@@ -324,10 +334,13 @@ def send_telegram_success_alert(context) -> None:
         "✅ *[DATAOPS PIPELINE THÀNH CÔNG RỰC RỠ]*",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━",
         f"• *DAG:* `{dag_id}`",
-        "• *Chu trình:* `Bronze ➔ Silver ➔ Gold (Star Schema)`",
+        "• *Chu trình:* `Bronze ➔ Silver ➔ DQ Audit ➔ Gold ➔ Trino Sync`",
         f"• *Thời gian hoàn tất:* `{completion_time_str}`",
         f"• *Thời gian chạy:* `{duration_str}`",
     ]
+
+    if dq_summary_line:
+        msg_lines.append(dq_summary_line)
 
     # Bổ sung số liệu CPU / RAM Docker khi chạm mức đỏ
     if red_resource_alerts:
