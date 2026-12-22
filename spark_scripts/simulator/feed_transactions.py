@@ -10,15 +10,13 @@ Features:
    - Monthly: --step month
    - Exact count: --count N
 2. Real-Time Timeline Streaming: --stream (replays timeline day-by-day)
-3. Quality Gate Chaos Testing: --inject-fault (ngẫu nhiên tiêm dữ liệu lỗi để thử thách DQ Gate)
-4. State & Timeline Inspection: --status
-5. Environment Reset: --reset
+3. State & Timeline Inspection: --status
+4. Environment Reset: --reset
 """
 
 import os
 import sys
 import time
-import random
 import argparse
 import subprocess
 from datetime import datetime
@@ -34,84 +32,6 @@ if hasattr(sys.stdout, "reconfigure"):
 DEFAULT_CONTAINER = "source_db"
 DEFAULT_DB_USER = "admin"
 DEFAULT_DB_NAME = "olist_db"
-
-# ==========================================
-# CHAOS FAULT CATALOG (DAMA-DMBOK QUALITY GATES)
-# ==========================================
-CHAOS_FAULTS = {
-    "payment": {
-        "id": "NEGATIVE_PAYMENT",
-        "name": "Giá trị thanh toán âm (payment_value = -150.00)",
-        "target_table": "order_payments",
-        "target_col": "payment_value",
-        "rule_violated": "expect_column_values_to_be_between (min_value >= 0.0)",
-        "sql": """
-        UPDATE order_payments 
-        SET payment_value = -150.00 
-        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
-        """
-    },
-    "price": {
-        "id": "NEGATIVE_PRICE",
-        "name": "Giá bán sản phẩm âm (price = -99.99)",
-        "target_table": "order_items",
-        "target_col": "price",
-        "rule_violated": "expect_column_values_to_be_between (min_value >= 0.01)",
-        "sql": """
-        UPDATE order_items 
-        SET price = -99.99 
-        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
-        """
-    },
-    "status": {
-        "id": "INVALID_ORDER_STATUS",
-        "name": "Trạng thái đơn hàng không hợp lệ (order_status = 'fraud_detected')",
-        "target_table": "orders",
-        "target_col": "order_status",
-        "rule_violated": "expect_column_values_to_be_in_set",
-        "sql": """
-        UPDATE orders 
-        SET order_status = 'fraud_detected' 
-        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
-        """
-    },
-    "review": {
-        "id": "OUT_OF_BOUNDS_REVIEW",
-        "name": "Điểm review vượt khung 1-5 sao (review_score = 10)",
-        "target_table": "order_reviews",
-        "target_col": "review_score",
-        "rule_violated": "expect_column_values_to_be_between (min=1, max=5)",
-        "sql": """
-        UPDATE order_reviews 
-        SET review_score = 10 
-        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
-        """
-    },
-    "zip": {
-        "id": "INVALID_CUSTOMER_ZIP",
-        "name": "Mã zip code khách hàng sai độ dài (customer_zip_code_prefix = '123')",
-        "target_table": "customers",
-        "target_col": "customer_zip_code_prefix",
-        "rule_violated": "expect_column_value_lengths_to_equal (length = 5)",
-        "sql": """
-        UPDATE customers 
-        SET customer_zip_code_prefix = '123' 
-        WHERE customer_id IN (SELECT customer_id FROM tmp_new_orders LIMIT 1);
-        """
-    },
-    "installments": {
-        "id": "NEGATIVE_INSTALLMENTS",
-        "name": "Số kỳ trả góp âm (payment_installments = -3)",
-        "target_table": "order_payments",
-        "target_col": "payment_installments",
-        "rule_violated": "expect_column_values_to_be_between (min_value >= 0)",
-        "sql": """
-        UPDATE order_payments 
-        SET payment_installments = -3 
-        WHERE order_id IN (SELECT order_id FROM tmp_new_orders LIMIT 1);
-        """
-    }
-}
 
 
 def execute_psql(sql: str, container: str = DEFAULT_CONTAINER) -> str:
@@ -145,29 +65,29 @@ def get_pipeline_status(container: str = DEFAULT_CONTAINER) -> dict:
         (SELECT count(*) FROM order_items),
         (SELECT count(*) FROM order_payments),
         (SELECT count(*) FROM customers),
-        (SELECT count(*) FROM orders_raw WHERE order_id NOT IN (SELECT order_id FROM orders)),
+        (SELECT count(*) FROM orders_raw r WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = r.order_id)),
         (SELECT COALESCE(min(order_purchase_timestamp)::text, 'N/A') FROM orders),
         (SELECT COALESCE(max(order_purchase_timestamp)::text, 'N/A') FROM orders),
         (
-            SELECT COALESCE(date_trunc('day', order_purchase_timestamp)::text, 'HẾT KHO')
-            FROM orders_raw
-            WHERE order_id NOT IN (SELECT order_id FROM orders)
-            ORDER BY order_purchase_timestamp ASC
+            SELECT COALESCE(date_trunc('day', r.order_purchase_timestamp)::text, 'HẾT KHO')
+            FROM orders_raw r
+            WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = r.order_id)
+            ORDER BY r.order_purchase_timestamp ASC
             LIMIT 1
         ),
         (
             WITH next_day AS (
-                SELECT date_trunc('day', order_purchase_timestamp) AS nd
-                FROM orders_raw
-                WHERE order_id NOT IN (SELECT order_id FROM orders)
-                ORDER BY order_purchase_timestamp ASC
+                SELECT date_trunc('day', r.order_purchase_timestamp) AS nd
+                FROM orders_raw r
+                WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = r.order_id)
+                ORDER BY r.order_purchase_timestamp ASC
                 LIMIT 1
             )
             SELECT count(*)
-            FROM orders_raw, next_day
-            WHERE order_id NOT IN (SELECT order_id FROM orders)
-              AND order_purchase_timestamp >= next_day.nd
-              AND order_purchase_timestamp < next_day.nd + INTERVAL '1 day'
+            FROM orders_raw r, next_day
+            WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = r.order_id)
+              AND r.order_purchase_timestamp >= next_day.nd
+              AND r.order_purchase_timestamp < next_day.nd + INTERVAL '1 day'
         );
     """
     output = execute_psql(sql, container)
@@ -194,34 +114,18 @@ def get_pipeline_status(container: str = DEFAULT_CONTAINER) -> dict:
 def feed_chronological(
     days: int = 1,
     count: int = None,
-    inject_fault: bool = False,
-    fault_type: str = "random",
     container: str = DEFAULT_CONTAINER
 ) -> dict:
     """
     Feeds orders strictly in chronological order based on order_purchase_timestamp.
-    Supports random or targeted Chaos Fault Injection to stress-test Quality Gates.
     """
-    fault_sql = ""
-    fault_info = None
-
-    if inject_fault:
-        if fault_type in CHAOS_FAULTS:
-            fault_info = CHAOS_FAULTS[fault_type]
-        else:
-            # Ngẫu nhiên chọn 1 trong các loại lỗi
-            chosen_key = random.choice(list(CHAOS_FAULTS.keys()))
-            fault_info = CHAOS_FAULTS[chosen_key]
-
-        fault_sql = fault_info["sql"]
-
     # Build WHERE clause for slice selection
     if count is not None and count > 0:
         filter_clause = f"""
-        SELECT * 
-        FROM orders_raw 
-        WHERE order_id NOT IN (SELECT order_id FROM orders) 
-        ORDER BY order_purchase_timestamp ASC 
+        SELECT r.* 
+        FROM orders_raw r
+        WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = r.order_id)
+        ORDER BY r.order_purchase_timestamp ASC, r.order_id ASC
         LIMIT {count}
         """
         step_label = f"{count} đơn hàng tiếp theo"
@@ -231,15 +135,15 @@ def feed_chronological(
 
         filter_clause = f"""
         WITH next_start AS (
-            SELECT date_trunc('day', order_purchase_timestamp) AS next_day
-            FROM orders_raw
-            WHERE order_id NOT IN (SELECT order_id FROM orders)
-            ORDER BY order_purchase_timestamp ASC
+            SELECT date_trunc('day', r.order_purchase_timestamp) AS next_day
+            FROM orders_raw r
+            WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = r.order_id)
+            ORDER BY r.order_purchase_timestamp ASC
             LIMIT 1
         )
         SELECT r.* 
         FROM orders_raw r, next_start
-        WHERE r.order_id NOT IN (SELECT order_id FROM orders)
+        WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = r.order_id)
           AND r.order_purchase_timestamp >= next_start.next_day
           AND r.order_purchase_timestamp < (next_start.next_day + INTERVAL '{num_days} days')
         ORDER BY r.order_purchase_timestamp ASC
@@ -283,7 +187,7 @@ def feed_chronological(
     SELECT DISTINCT c.* 
     FROM customers_raw c 
     JOIN tmp_new_orders n ON c.customer_id = n.customer_id 
-    WHERE c.customer_id NOT IN (SELECT customer_id FROM customers)
+    WHERE NOT EXISTS (SELECT 1 FROM customers existing_c WHERE existing_c.customer_id = c.customer_id)
     ON CONFLICT DO NOTHING;
 
     -- 7. Insert new products
@@ -292,7 +196,7 @@ def feed_chronological(
     FROM products_raw p 
     JOIN order_items_raw oi ON p.product_id = oi.product_id 
     JOIN tmp_new_orders n ON oi.order_id = n.order_id 
-    WHERE p.product_id NOT IN (SELECT product_id FROM products)
+    WHERE NOT EXISTS (SELECT 1 FROM products existing_p WHERE existing_p.product_id = p.product_id)
     ON CONFLICT DO NOTHING;
 
     -- 8. Insert new sellers
@@ -301,10 +205,8 @@ def feed_chronological(
     FROM sellers_raw s 
     JOIN order_items_raw oi ON s.seller_id = oi.seller_id 
     JOIN tmp_new_orders n ON oi.order_id = n.order_id 
-    WHERE s.seller_id NOT IN (SELECT seller_id FROM sellers)
+    WHERE NOT EXISTS (SELECT 1 FROM sellers existing_s WHERE existing_s.seller_id = s.seller_id)
     ON CONFLICT DO NOTHING;
-
-    {fault_sql}
 
     -- 9. Return summary stats
     SELECT 
@@ -334,8 +236,6 @@ def feed_chronological(
         "date_min": date_min,
         "date_max": date_max,
         "step_label": step_label,
-        "fault_injected": inject_fault,
-        "fault_info": fault_info
     }
 
 
@@ -354,7 +254,7 @@ def reset_active_tables(container: str = DEFAULT_CONTAINER):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Olist E-Commerce Chronological Transaction Feeder with Chaos Testing")
+    parser = argparse.ArgumentParser(description="Olist E-Commerce Chronological Data Feeder — Nạp dữ liệu theo đúng trình tự thời gian lịch sử")
     parser.add_argument("--days", type=int, default=None,
                         help="Số ngày lịch sử tiếp theo cần nạp (mặc định: 1 ngày)")
     parser.add_argument("--count", type=int, default=None,
@@ -363,11 +263,6 @@ def main():
                         help="Kích hoạt phát dòng dữ liệu liên tục theo từng ngày")
     parser.add_argument("--interval", type=int, default=5,
                         help="Khoảng thời gian nghỉ (giây) giữa các lần phát dòng (mặc định: 5s)")
-    parser.add_argument("--inject-fault", action="store_true",
-                        help="Ngẫu nhiên tiêm dữ liệu lỗi để thử thách Data Quality Gate")
-    parser.add_argument("--fault-type", type=str, default="random",
-                        choices=["random", "payment", "price", "status", "review", "zip", "installments"],
-                        help="Chỉ định loại lỗi cần tiêm (mặc định: random ngẫu nhiên)")
     parser.add_argument("--status", action="store_true",
                         help="Hiển thị mốc thời gian và số lượng đơn hiện có")
     parser.add_argument("--reset", action="store_true",
@@ -385,8 +280,8 @@ def main():
         effective_days = args.days
 
     print("===============================================================================")
-    print("      BRAZILIAN E-COMMERCE (OLIST) CHRONOLOGICAL DATA FEEDER")
-    print("      Nạp Dữ Liệu Theo Trình Tự Thời Gian Thực Tế (Kèm Chaos Testing)")
+    print("      OLIST E-COMMERCE CHRONOLOGICAL DATA FEEDER")
+    print("      Nạp dữ liệu theo đúng trình tự thời gian lịch sử")
     print("===============================================================================")
 
     # Status inspection
@@ -416,19 +311,17 @@ def main():
         wave_idx = 1
         try:
             while True:
-                res = feed_chronological(days=1, inject_fault=args.inject_fault, fault_type=args.fault_type)
+                res = feed_chronological(days=1)
                 if res["fed_orders"] == 0:
                     print("\n🎉 Đã nạp hết toàn bộ 99,441 đơn hàng trong kho lịch sử Olist!")
                     break
 
                 now_str = datetime.now().strftime("%H:%M:%S")
-                fault_msg = ""
-                if res["fault_injected"] and res.get("fault_info"):
-                    fault_msg = f" [🚨 TIÊM LỖI: {res['fault_info']['id']}]"
-                print(f"[{now_str}] Đợt #{wave_idx:<3} | Ngày {res['date_min'][:10]} | +{res['fed_orders']:>3} đơn ({res['date_min']} -> {res['date_max']}){fault_msg}")
+                print(f"[{now_str}] Đợt #{wave_idx:<3} | Ngày {res['date_min'][:10]} | +{res['fed_orders']:>3} đơn ({res['date_min']} -> {res['date_max']})")
 
                 wave_idx += 1
                 time.sleep(args.interval)
+            return
         except KeyboardInterrupt:
             print("\n\n⏹️ Đã dừng dòng chảy. Dữ liệu mốc thời gian hiện tại đã lưu an toàn tại source_db.")
             return
@@ -438,8 +331,6 @@ def main():
     res = feed_chronological(
         days=effective_days,
         count=args.count,
-        inject_fault=args.inject_fault,
-        fault_type=args.fault_type
     )
 
     if res["fed_orders"] == 0:
@@ -451,15 +342,6 @@ def main():
     print(f"  • Quy mô nạp                : {res['step_label']}")
     print(f"  • Số đơn hàng thực tế nạp   : {res['fed_orders']} đơn (Đúng số lượng thực tế trong data)")
     print(f"  • Khoảng thời gian phát sinh: {res['date_min']}  --->  {res['date_max']}")
-    if res["fault_injected"] and res.get("fault_info"):
-        fi = res["fault_info"]
-        print("  • Trạng thái kiểm định      : 🚨 ĐÃ NGẪU NHIÊN TIÊM LỖI (CHAOS INJECTION):")
-        print(f"      - Mã định danh lỗi       : {fi['id']}")
-        print(f"      - Chi tiết lỗi           : {fi['name']}")
-        print(f"      - Bảng & Cột bị tiêm lỗi : {fi['target_table']}.{fi['target_col']}")
-        print(f"      - Quy tắc sẽ phát hiện   : {fi['rule_violated']}")
-    else:
-        print("  • Trạng thái kiểm định      : 🟢 Dữ liệu hoàn toàn sạch")
 
     st = get_pipeline_status()
     print("\n📊 TỔNG QUAN ACTIVE TRÊN SOURCE_DB HIỆN TẠI:")

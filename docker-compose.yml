@@ -178,6 +178,8 @@ services:
       - '--persistence.interval=1m'
     ports:
       - "9091:9091"
+    volumes:
+      - pushgateway_data:/pushgateway
     restart: always
 
   statsd-exporter:
@@ -209,7 +211,25 @@ services:
   # ==========================================
   # 7. QUERY (Trino)
   # ==========================================
-  
+  trino:
+    image: trinodb/trino:451
+    container_name: trino
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:8082:8080" # Host 8082 (chỉ localhost) -> Container 8080 (tránh trùng Airflow 8080 & Spark UI 8081)
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    volumes:
+      - ./config/trino/catalog:/etc/trino/catalog:ro
+    depends_on:
+      - minio
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: always
 
   # ==========================================
   # 8. SOURCE DATABASE (Operational Transactional DB)
