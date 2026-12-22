@@ -70,13 +70,12 @@ def validate_table(spark: SparkSession, layer: str, table_name: str, rules: list
 def compute_silver_dq_summary(spark: SparkSession, silver_ge_passed: bool) -> dict:
     """
     Builds the dq_summary dict required by metrics_pusher.push_dq_metrics()
-    from silver.orders (including hard-gate invariants and optional _dq_is_verified / _dq_issues flags).
+    from silver.orders (including hard-gate invariants and _dq_is_verified / _dq_issues flags).
     """
     orders_df = spark.read.format("delta").load("s3a://lakehouse/silver/orders")
     total_orders = orders_df.count()
     cols = set(orders_df.columns)
 
-    # 3 hard-gate invariants required by Quoc's spec
     approved_before_purchase = orders_df.filter(
         col("order_approved_at").isNotNull()
         & col("order_purchase_timestamp").isNotNull()
@@ -107,7 +106,6 @@ def compute_silver_dq_summary(spark: SparkSession, silver_ge_passed: bool) -> di
             | ((col("_dq_is_verified") == False) & (col("_dq_issues").isNull() | (col("_dq_issues") == "")))
         ).count()
 
-        # Count occurrences of each issue code (handles comma-separated string or array)
         issue_field_type = dict(orders_df.dtypes).get("_dq_issues", "string")
         if issue_field_type.startswith("array"):
             exploded = orders_df.select(explode(col("_dq_issues")).alias("issue_code"))
@@ -117,25 +115,23 @@ def compute_silver_dq_summary(spark: SparkSession, silver_ge_passed: bool) -> di
                 .select(explode(split(col("_dq_issues"), ",")).alias("issue_code"))
             )
 
-        for row in exploded.select(trim(col("issue_code")).alias("issue_code")).groupBy("issue_code").count().collect():
+        for row in (
+            exploded.select(trim(col("issue_code")).alias("issue_code"))
+            .groupBy("issue_code")
+            .count()
+            .collect()
+        ):
             code = row["issue_code"]
             if code in anomaly_counts:
                 anomaly_counts[code] = int(row["count"])
     else:
-        print(
-            "[DQ NOTE] Columns '_dq_is_verified' / '_dq_issues' not yet present in silver.orders; "
-            "defaulting verified_orders=total_orders and anomaly_counts=0."
-        )
         verified_orders = total_orders
         unverified_orders = 0
         null_flag_rows = 0
         inconsistent_flag_rows = 0
 
     verified_rate = (verified_orders / total_orders * 100.0) if total_orders > 0 else 0.0
-    gate_passed = (
-        silver_ge_passed
-        and all(v == 0 for v in hard_gate_violations.values())
-    )
+    gate_passed = silver_ge_passed and all(v == 0 for v in hard_gate_violations.values())
 
     return {
         "gate_passed": gate_passed,
@@ -150,16 +146,33 @@ def compute_silver_dq_summary(spark: SparkSession, silver_ge_passed: bool) -> di
     }
 
 
-def run_reconciliation(spark: SparkSession) -> tuple:
+def print_business_trust_report(dq_summary: dict):
     """
-    Cross-layer reconciliation between Silver and Gold:
-    1. Row counts: orders vs fact_orders, order_items vs fact_order_items
-    2. Financial totals: SUM(price) and SUM(freight_value) in order_items vs fact_order_items
+    Prints the 4 Grafana 'Data Quality & Business Trust' panels cleanly to stdout:
+      1. Silver Hard Gate Status
+      2. Verified Orders Rate (%)
+      3. Unverified Orders Count
+      4. Business Anomalies by Issue Code
     """
+    gate_status = "PASSED" if dq_summary["gate_passed"] else "FAILED"
     print("\n======================================================================")
-    print("             CROSS-LAYER RECONCILIATION (SILVER vs GOLD)              ")
+    print("                   DATA QUALITY & BUSINESS TRUST                      ")
+    print("======================================================================")
+    print(f"Silver Hard Gate Status   : {gate_status}")
+    print(f"Verified Orders Rate (%)  : {dq_summary['verified_rate']:.1f}%")
+    print(f"Unverified Orders Count   : {dq_summary['unverified_orders']}")
+    print("----------------------------------------------------------------------")
+    print("Business Anomalies by Issue Code:")
+    for code in sorted(dq_summary["anomaly_counts"].keys()):
+        print(f"  - {code:<26}: {dq_summary['anomaly_counts'][code]}")
     print("======================================================================")
 
+
+def run_reconciliation(spark: SparkSession) -> tuple:
+    """
+    Runs cross-layer reconciliation silently (no console output).
+    Results are still returned and pushed to Prometheus.
+    """
     s_orders = spark.read.format("delta").load("s3a://lakehouse/silver/orders")
     g_orders = spark.read.format("delta").load("s3a://lakehouse/gold/fact_orders")
 
@@ -216,17 +229,7 @@ def run_reconciliation(spark: SparkSession) -> tuple:
         },
     ]
 
-    all_passed = True
-    for c in checks:
-        status = "PASS" if c["passed"] == 1 else "FAIL"
-        print(
-            f"Check: {c['check']:<24} | Silver: {c['silver_val']:>12,.2f} | "
-            f"Gold: {c['gold_val']:>12,.2f} | Diff: {c['diff']:>8,.2f} | [{status}]"
-        )
-        if c["passed"] == 0:
-            all_passed = False
-
-    print("======================================================================")
+    all_passed = all(c["passed"] == 1 for c in checks)
     return checks, all_passed
 
 
@@ -272,15 +275,14 @@ def main():
                 print(f"   [!] Violated: {f['rule']} on '{f['column']}' (Invalid rows: {f['unexpected_count']})")
     print("======================================================================")
 
-    # Build Silver DQ business-trust summary while Spark is still active
     dq_summaries = {}
     if "silver" in layers_to_run:
         silver_ge_passed = all(r["success"] for r in summary_results if r["layer"] == "silver")
         dq_summaries["silver"] = compute_silver_dq_summary(spark, silver_ge_passed)
+        print_business_trust_report(dq_summaries["silver"])
         if not dq_summaries["silver"]["gate_passed"]:
             overall_passed = False
 
-    # Run Cross-Layer Reconciliation when validating Gold or All tables
     recon_results = []
     if args.layer in ("gold", "all") and args.table == "all":
         recon_results, recon_passed = run_reconciliation(spark)
@@ -289,7 +291,6 @@ def main():
 
     spark.stop()
 
-    # Push Silver DQ metrics using the new schema (skip pushing Gold DQ per Quoc's spec)
     if "silver" in dq_summaries:
         push_dq_metrics(
             layer="silver",
@@ -297,15 +298,14 @@ def main():
             duration_seconds=layer_durations["silver"],
         )
 
-    # Push Reconciliation metrics if executed
     if recon_results:
         push_reconciliation_metrics(recon_results)
 
     if not overall_passed:
-        print("\n[ALERT] Data Quality / Reconciliation check FAILED! Halting pipeline...")
+        print("\n[ALERT] Data Quality check FAILED! Halting pipeline...")
         sys.exit(1)
     else:
-        print("\n[SUCCESS] All Data Quality Gates & Reconciliation checks PASSED 100%!")
+        print("\n[SUCCESS] All Data Quality Gates PASSED 100%!")
         sys.exit(0)
 
 
