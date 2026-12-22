@@ -1,10 +1,29 @@
 import sys
 import argparse
 import time
-from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, to_timestamp, lpad, lower, trim, regexp_replace, current_timestamp
+from pyspark.sql import SparkSession, Window
+from pyspark.sql.functions import (
+    abs as spark_abs,
+    array,
+    avg,
+    coalesce,
+    col,
+    current_timestamp,
+    expr,
+    first,
+    lit,
+    lower,
+    lpad,
+    regexp_replace,
+    row_number,
+    size,
+    sum as spark_sum,
+    to_timestamp,
+    trim,
+    when,
+)
 from delta.tables import DeltaTable
-from metrics_pusher import push_layer_metrics
+from metrics_pusher import collect_delta_storage_stats, push_layer_metrics
 
 # ==========================================
 # SPARK SESSION
@@ -15,12 +34,46 @@ def create_spark_session() -> SparkSession:
     return (
         SparkSession.builder
         .appName("OlistSilverTransformation")
+        .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
+        .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()
     )
 
 # ==========================================
 # HELPER FUNCTIONS
 # ==========================================
+def is_delta_table(spark: SparkSession, path: str) -> bool:
+    """
+    Checks whether path is an initialized Delta table via Hadoop FileSystem.
+    Returns False only when path or _delta_log does not exist; S3A/I/O errors propagate.
+    """
+    jvm = spark._jvm
+    hconf = spark._jsc.hadoopConfiguration()
+    target_path = jvm.org.apache.hadoop.fs.Path(path)
+    delta_log_path = jvm.org.apache.hadoop.fs.Path(f"{path.rstrip('/')}/_delta_log")
+    fs = target_path.getFileSystem(hconf)
+    if not fs.exists(target_path) or not fs.exists(delta_log_path):
+        return False
+    return DeltaTable.isDeltaTable(spark, path)
+
+def deduplicate_latest(df, primary_keys: list, order_cols: list = None):
+    """
+    Keeps the latest record per primary key using ordering columns (default: ['_ingested_at']).
+    Falls back to dropDuplicates when none of the ordering columns exist in df.
+    """
+    candidate_cols = ["_ingested_at"] if order_cols is None else order_cols
+    active_order_cols = [c for c in candidate_cols if c in df.columns]
+    if not active_order_cols:
+        return df.dropDuplicates(primary_keys)
+    w = Window.partitionBy(*primary_keys).orderBy(
+        *[col(c).desc_nulls_last() for c in active_order_cols]
+    )
+    return (
+        df.withColumn("_rn", row_number().over(w))
+        .filter(col("_rn") == 1)
+        .drop("_rn")
+    )
+
 def read_bronze_table(spark: SparkSession, table_name: str):
     """Reads raw Delta Lake table from Bronze layer on MinIO."""
     path = f"s3a://lakehouse/bronze/{table_name}"
@@ -38,14 +91,23 @@ def prepare_for_silver(df):
 def upsert_silver_table(spark: SparkSession, df, table_name: str, primary_keys: list):
     """
     Idempotent write into Silver layer via MERGE INTO (Upsert).
-    Ensures input source records are deduplicated by primary keys before MERGE.
+    Ensures input source records have non-null, deduplicated primary keys before MERGE.
     """
     target_path = f"s3a://lakehouse/silver/{table_name}"
-    
-    # 1. Universal Deduplication Guardrail: guarantee unique PKs in source batch
+
+    # 1. Null Primary Key Guardrail: prevent duplicate NULL-key rows during MERGE INTO
+    null_pk_cond = col(primary_keys[0]).isNull()
+    for pk in primary_keys[1:]:
+        null_pk_cond = null_pk_cond | col(pk).isNull()
+    null_pk_count = df.filter(null_pk_cond).count()
+    if null_pk_count > 0:
+        print(f"[PK GUARD] {table_name}: bỏ qua {null_pk_count} dòng có khóa chính NULL trước khi MERGE")
+        df = df.filter(~null_pk_cond)
+
+    # 2. Universal Deduplication Guardrail: guarantee unique PKs in source batch
     df_source = df.dropDuplicates(primary_keys)
 
-    if DeltaTable.isDeltaTable(spark, target_path):
+    if is_delta_table(spark, target_path):
         target_delta = DeltaTable.forPath(spark, target_path)
         merge_condition = " AND ".join([f"target.{pk} = source.{pk}" for pk in primary_keys])
         
@@ -76,10 +138,102 @@ def transform_orders(spark):
     df_cleaned = df
     for c in timestamp_cols:
         df_cleaned = df_cleaned.withColumn(c, to_timestamp(col(c)))
-        
-    # Deduplicate by primary key (order_id)
-    df_cleaned = df_cleaned.dropDuplicates(["order_id"])
-    
+
+    df_cleaned = df_cleaned.withColumn("order_status", lower(trim(col("order_status"))))
+
+    # Deduplicate by primary key keeping latest _ingested_at (before prepare_for_silver)
+    df_cleaned = deduplicate_latest(df_cleaned, ["order_id"])
+
+    # Cross-table payment reconciliation from Bronze (exact decimal arithmetic)
+    order_items_path = "s3a://lakehouse/bronze/order_items"
+    order_payments_path = "s3a://lakehouse/bronze/order_payments"
+    if is_delta_table(spark, order_items_path) and is_delta_table(spark, order_payments_path):
+        df_items_dedup = deduplicate_latest(
+            read_bronze_table(spark, "order_items"),
+            ["order_id", "order_item_id"],
+        )
+        df_items_agg = (
+            df_items_dedup
+            .withColumn("price", col("price").cast("decimal(18,2)"))
+            .withColumn("freight_value", col("freight_value").cast("decimal(18,2)"))
+            .groupBy("order_id")
+            .agg(
+                spark_sum(
+                    coalesce(col("price").cast("decimal(18,2)"), lit(0).cast("decimal(18,2)"))
+                    + coalesce(col("freight_value").cast("decimal(18,2)"), lit(0).cast("decimal(18,2)"))
+                ).alias("_items_total")
+            )
+        )
+        df_pay_dedup = deduplicate_latest(
+            read_bronze_table(spark, "order_payments"),
+            ["order_id", "payment_sequential"],
+        )
+        df_pay_agg = (
+            df_pay_dedup
+            .withColumn("payment_value", col("payment_value").cast("decimal(18,2)"))
+            .groupBy("order_id")
+            .agg(spark_sum(col("payment_value")).alias("_pay_total"))
+        )
+        df_cleaned = (
+            df_cleaned
+            .join(df_items_agg, on="order_id", how="left")
+            .join(df_pay_agg, on="order_id", how="left")
+        )
+    else:
+        print("[DQ FLAG] Chưa đủ bronze/order_items hoặc bronze/order_payments -> tạm bỏ qua cờ PAYMENT_MISMATCH")
+        df_cleaned = (
+            df_cleaned
+            .withColumn("_items_total", lit(None).cast("decimal(18,2)"))
+            .withColumn("_pay_total", lit(None).cast("decimal(18,2)"))
+        )
+
+    # Attach business anomaly flags without dropping rows
+    dq_issues_raw = array(
+        when(
+            (col("order_status") == "delivered") & col("order_delivered_customer_date").isNull(),
+            lit("DELIVERED_NO_DATE"),
+        ),
+        when(
+            col("order_delivered_carrier_date").isNotNull()
+            & col("order_approved_at").isNotNull()
+            & (col("order_delivered_carrier_date") < col("order_approved_at")),
+            lit("CARRIER_BEFORE_APPROVED"),
+        ),
+        when(
+            col("order_delivered_carrier_date").isNotNull()
+            & col("order_purchase_timestamp").isNotNull()
+            & (col("order_delivered_carrier_date") < col("order_purchase_timestamp")),
+            lit("CARRIER_BEFORE_PURCHASE"),
+        ),
+        when(
+            col("order_delivered_customer_date").isNotNull()
+            & col("order_delivered_carrier_date").isNotNull()
+            & (col("order_delivered_customer_date") < col("order_delivered_carrier_date")),
+            lit("CUSTOMER_BEFORE_CARRIER"),
+        ),
+        when(
+            (col("order_status") == "canceled") & col("order_delivered_customer_date").isNotNull(),
+            lit("CANCELED_HAS_DELIVERED"),
+        ),
+        # PAYMENT_MISMATCH: dung sai 0.01 BRL (1 centavo do làm tròn split payment/trả góp),
+        # tính bằng decimal(18,2) để tránh sai số IEEE-754 float (trên CSV Olist ra chính xác 303 đơn thay vì 381 do float64).
+        # Chỉ kiểm tra đơn có mặt ở cả order_items và order_payments (775 đơn chỉ có payment đa số là unavailable/canceled).
+        when(
+            col("_items_total").isNotNull()
+            & col("_pay_total").isNotNull()
+            & (spark_abs(col("_pay_total") - col("_items_total")) > lit("0.01").cast("decimal(18,2)")),
+            lit("PAYMENT_MISMATCH"),
+        ),
+    )
+    df_cleaned = (
+        df_cleaned
+        .withColumn("_dq_issues_raw", dq_issues_raw)
+        .withColumn("_dq_issues", expr("filter(_dq_issues_raw, x -> x is not null)"))
+        .withColumn("_dq_is_verified", size(col("_dq_issues")) == 0)
+        .drop("_dq_issues_raw", "_items_total", "_pay_total")
+    )
+    print("---> Attached DQ flags (_dq_is_verified, _dq_issues) to silver.orders")
+
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "orders", primary_keys=["order_id"])
 
@@ -88,11 +242,11 @@ def transform_order_items(spark):
     df = read_bronze_table(spark, "order_items")
     
     df_cleaned = df.withColumn("shipping_limit_date", to_timestamp(col("shipping_limit_date"))) \
-                   .withColumn("price", col("price").cast("double")) \
-                   .withColumn("freight_value", col("freight_value").cast("double"))
+                   .withColumn("price", col("price").cast("decimal(18,2)")) \
+                   .withColumn("freight_value", col("freight_value").cast("decimal(18,2)"))
     
-    # Deduplicate by composite primary key (order_id, order_item_id)
-    df_cleaned = df_cleaned.dropDuplicates(["order_id", "order_item_id"])
+    # Deduplicate by composite primary key keeping latest _ingested_at
+    df_cleaned = deduplicate_latest(df_cleaned, ["order_id", "order_item_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "order_items", primary_keys=["order_id", "order_item_id"])
@@ -102,11 +256,11 @@ def transform_customers(spark):
     df = read_bronze_table(spark, "customers")
     
     df_cleaned = df.withColumn("customer_zip_code_prefix", lpad(col("customer_zip_code_prefix").cast("string"), 5, "0")) \
-                   .withColumn("customer_city", lower(trim(col("customer_city")))) \
+                   .withColumn("customer_city", regexp_replace(lower(trim(col("customer_city"))), r"\s+", " ")) \
                    .withColumn("customer_state", lower(trim(col("customer_state"))))
     
-    # Deduplicate by primary key (customer_id)
-    df_cleaned = df_cleaned.dropDuplicates(["customer_id"])
+    # Deduplicate by primary key keeping latest _ingested_at
+    df_cleaned = deduplicate_latest(df_cleaned, ["customer_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "customers", primary_keys=["customer_id"])
@@ -122,9 +276,15 @@ def transform_geolocation(spark):
     )
     df_cleaned = (
         df_cleaned
-        .withColumn("geolocation_city", trim(lower(col("geolocation_city"))))
+        .withColumn("geolocation_city", regexp_replace(lower(trim(col("geolocation_city"))), r"\s+", " "))
         .withColumn("geolocation_state", trim(lower(col("geolocation_state"))))
-        .dropDuplicates(["geolocation_zip_code_prefix"])  # Primary key deduplication
+        .groupBy("geolocation_zip_code_prefix")
+        .agg(
+            avg(col("geolocation_lat").cast("double")).alias("geolocation_lat"),
+            avg(col("geolocation_lng").cast("double")).alias("geolocation_lng"),
+            first(col("geolocation_city"), ignorenulls=True).alias("geolocation_city"),
+            first(col("geolocation_state"), ignorenulls=True).alias("geolocation_state"),
+        )
     )
 
     df_silver = prepare_for_silver(df_cleaned)
@@ -144,8 +304,8 @@ def transform_order_payments(spark):
     df_orders = spark.read.format("delta").load("s3a://lakehouse/silver/orders").select("order_id")
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
 
-    # Deduplicate by composite primary key (order_id, payment_sequential)
-    df_cleaned = df_cleaned.dropDuplicates(["order_id", "payment_sequential"])
+    # Deduplicate by composite primary key keeping latest _ingested_at
+    df_cleaned = deduplicate_latest(df_cleaned, ["order_id", "payment_sequential"])
 
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "order_payments", primary_keys=["order_id", "payment_sequential"])
@@ -156,13 +316,12 @@ def transform_order_reviews(spark):
 
     df_cleaned = (
         df.dropna(subset=["review_id", "order_id"])
-        .dropDuplicates(["review_id", "order_id"])  # Primary key deduplication
         .withColumn("review_creation_date", to_timestamp(col("review_creation_date")))
         .withColumn("review_answer_timestamp", to_timestamp(col("review_answer_timestamp")))
         .withColumn("review_score", col("review_score").cast("int"))
-        .filter(col("review_score").isNull() | col("review_score").between(1, 5))
         .fillna({"review_comment_title": "No Title", "review_comment_message": "No Message"})
     )
+    df_cleaned = deduplicate_latest(df_cleaned, ["review_id", "order_id"])
 
     df_orders = spark.read.format("delta").load("s3a://lakehouse/silver/orders").select("order_id")
     df_cleaned = df_cleaned.join(df_orders, on="order_id", how="left_semi")
@@ -179,8 +338,8 @@ def transform_category_translation(spark):
     for c in columns_to_clean:
         df_cleaned = df_cleaned.withColumn(c, regexp_replace(col(c), "_", " "))
         
-    # Deduplicate by primary key (product_category_name)
-    df_cleaned = df_cleaned.dropDuplicates(["product_category_name"])
+    # Deduplicate by primary key keeping latest _ingested_at
+    df_cleaned = deduplicate_latest(df_cleaned, ["product_category_name"])
         
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "product_category_translation", primary_keys=["product_category_name"])
@@ -203,8 +362,8 @@ def transform_products(spark):
     df_cleaned = df_cleaned.join(df_translation, on="product_category_name", how="left")
     df_cleaned = df_cleaned.fillna({"product_category_name_english": "unknown"})
 
-    # Deduplicate by primary key (product_id)
-    df_cleaned = df_cleaned.dropDuplicates(["product_id"])
+    # Deduplicate by primary key keeping latest _ingested_at
+    df_cleaned = deduplicate_latest(df_cleaned, ["product_id"])
 
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "products", primary_keys=["product_id"])
@@ -214,11 +373,11 @@ def transform_sellers(spark):
     df = read_bronze_table(spark, "sellers")
     
     df_cleaned = df.withColumn("seller_zip_code_prefix", lpad(col("seller_zip_code_prefix").cast("string"), 5, "0")) \
-                   .withColumn("seller_city", lower(trim(col("seller_city")))) \
+                   .withColumn("seller_city", regexp_replace(lower(trim(col("seller_city"))), r"\s+", " ")) \
                    .withColumn("seller_state", lower(trim(col("seller_state"))))
                    
-    # Deduplicate by primary key (seller_id)
-    df_cleaned = df_cleaned.dropDuplicates(["seller_id"])
+    # Deduplicate by primary key keeping latest _ingested_at
+    df_cleaned = deduplicate_latest(df_cleaned, ["seller_id"])
                    
     df_silver = prepare_for_silver(df_cleaned)
     upsert_silver_table(spark, df_silver, "sellers", primary_keys=["seller_id"])
@@ -289,7 +448,8 @@ if __name__ == "__main__":
             t: spark.read.format("delta").load(f"s3a://lakehouse/silver/{t}").count()
             for t in silver_tables
         }
-        push_layer_metrics("silver", "transform_silver", table_counts, elapsed_seconds)
+        delta_stats = collect_delta_storage_stats(spark, "s3a://lakehouse/silver", silver_tables)
+        push_layer_metrics("silver", "transform_silver", table_counts, elapsed_seconds, delta_stats=delta_stats)
         # ---------------------------------------------------------------
 
         print("\n==========================================")

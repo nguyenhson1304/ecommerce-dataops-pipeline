@@ -37,6 +37,7 @@ SPARK_SUBMIT_BASE = (
     "--conf spark.hadoop.fs.s3a.aws.credentials.provider=com.amazonaws.auth.EnvironmentVariableCredentialsProvider "
     "--conf spark.hadoop.fs.s3a.path.style.access=true "
     "--conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem "
+    "--conf spark.sql.session.timeZone=UTC "
 )
 
 PACKAGES_BRONZE = "io.delta:delta-spark_2.12:3.1.0,org.apache.hadoop:hadoop-aws:3.3.4,org.postgresql:postgresql:42.6.0"
@@ -78,8 +79,8 @@ with DAG(
         bash_command=cmd_silver
     )
 
-    # Task 3: Chốt kiểm tra chất lượng tầng Silver (Great Expectations)
-    # Fail-Fast Circuit Breaker: Nếu phát hiện bản ghi lỗi -> Exit 1 -> Task FAIL -> DỪNG PIPELINE!
+    # Task 3: Cổng DQ đặt duy nhất sau Silver (Fail-Fast Hard Gate + Business Audit)
+    # Nếu vi phạm Hard Gate -> Exit 1 -> Task FAIL -> DỪNG PIPELINE trước khi lên Gold!
     cmd_quality_silver = (
         f"{SPARK_SUBMIT_BASE} "
         f"--packages {PACKAGES_COMMON} "
@@ -91,6 +92,7 @@ with DAG(
     )
 
     # Task 4: Chuyển đổi Star Schema tầng Gold (Kimball 4 Dim + 2 Fact)
+    # Lưu ý: Phân tích kinh doanh tầng Gold chạy tách riêng qua spark_scripts/05_gold_analytics.py
     cmd_gold = (
         f"{SPARK_SUBMIT_BASE} "
         f"--packages {PACKAGES_COMMON} "
@@ -101,15 +103,10 @@ with DAG(
         bash_command=cmd_gold
     )
 
-    # Task 5: Kiểm tra tính toàn vẹn tầng Gold
-    cmd_quality_gold = (
-        f"{SPARK_SUBMIT_BASE} "
-        f"--packages {PACKAGES_COMMON} "
-        "/opt/spark/spark_scripts/quality_tests/04_validate_quality.py --layer gold"
-    )
-    task_quality_gold = BashOperator(
-        task_id='quality_gate_gold_layer',
-        bash_command=cmd_quality_gold
+    # Task 5: Đồng bộ Catalog bảng Gold & BI Views lên Trino (File Metastore)
+    task_sync_trino = BashOperator(
+        task_id='sync_trino_gold_catalog',
+        bash_command='python3 /opt/airflow/spark_scripts/06_register_trino_gold.py --url http://trino:8080 --timeout 120'
     )
 
     # Task 6: Hoàn thành pipeline thành công (gửi thông báo Telegram tổng kết)
@@ -118,13 +115,13 @@ with DAG(
         on_success_callback=send_telegram_success_alert,
     )
 
-    # Định nghĩa luồng chạy có kiểm soát chất lượng
+    # Luồng chạy tuần tự 7 bước (Start -> Bronze -> Silver -> DQ Silver -> Gold -> Sync Trino -> End)
     (
         task_start
         >> task_bronze
         >> task_silver
         >> task_quality_silver
         >> task_gold
-        >> task_quality_gold
+        >> task_sync_trino
         >> task_end
     )

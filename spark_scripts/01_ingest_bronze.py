@@ -2,18 +2,15 @@ import os
 import sys
 import time
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Import at top of 01_ingest_bronze.py
-from metrics_pusher import push_bronze_metrics
+from metrics_pusher import push_bronze_metrics, collect_delta_storage_stats
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import current_timestamp, lit, col, max as spark_max
 from pyspark.storagelevel import StorageLevel
 
-try:
-    from delta.tables import DeltaTable
-except ImportError:
-    DeltaTable = None
+from delta.tables import DeltaTable
 
 # =========================================================
 # SOURCE CONFIG
@@ -28,13 +25,13 @@ BRONZE_BASE_PATH = "s3a://lakehouse/bronze"
 ALL_TABLES = [
     "customers",
     "geolocation",
-    "orders",
+    "product_category_translation",
     "order_items",
     "order_payments",
     "order_reviews",
     "products",
     "sellers",
-    "product_category_translation"
+    "orders",
 ]
 
 STATIC_TABLES = {"geolocation", "product_category_translation"}
@@ -62,6 +59,7 @@ def get_spark_session():
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.databricks.delta.optimizeWrite.enabled", "true")
         .config("spark.databricks.delta.autoCompact.enabled", "true")
+        .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()
     )
 
@@ -71,23 +69,26 @@ def get_spark_session():
 # =========================================================
 
 def is_delta_table(spark, path):
-    """Kiểm tra an toàn xem đường dẫn đã là Delta Table hợp lệ chưa."""
-    try:
-        if DeltaTable is not None:
-            return DeltaTable.isDeltaTable(spark, path)
+    """
+    Kiểm tra chính xác xem đường dẫn đã là Delta Table hợp lệ chưa.
+    Chỉ trả False khi chắc chắn đường dẫn hoặc _delta_log chưa tồn tại;
+    mọi lỗi hạ tầng (mạng, timeout, phân quyền S3A) sẽ raise để tránh fallback overwrite xóa dữ liệu.
+    """
+    jvm = spark._jvm
+    hconf = spark._jsc.hadoopConfiguration()
+    target_path = jvm.org.apache.hadoop.fs.Path(path)
+    delta_log_path = jvm.org.apache.hadoop.fs.Path(f"{path.rstrip('/')}/_delta_log")
+    fs = target_path.getFileSystem(hconf)
+    if not fs.exists(target_path) or not fs.exists(delta_log_path):
         return False
-    except Exception:
-        return False
+    return DeltaTable.isDeltaTable(spark, path)
 
 
 def get_table_count(spark, path):
     """Đếm số dòng hiện tại của Delta Table nếu đã tồn tại, ngược lại trả về 0."""
-    if is_delta_table(spark, path):
-        try:
-            return spark.read.format("delta").load(path).count()
-        except Exception:
-            return 0
-    return 0
+    if not is_delta_table(spark, path):
+        return 0
+    return spark.read.format("delta").load(path).count()
 
 
 def get_last_watermark(spark):
@@ -105,11 +106,27 @@ def get_last_watermark(spark):
         max_val = df_orders.select(spark_max("order_purchase_timestamp")).collect()[0][0]
         if max_val is not None:
             if hasattr(max_val, "strftime"):
-                return max_val.strftime("%Y-%m-%d %H:%M:%S")
+                return max_val.strftime("%Y-%m-%d %H:%M:%S.%f")
             return str(max_val)
         return None
     except Exception as e:
         print(f"ℹ️ [WATERMARK] Ghi chú kiểm tra watermark ({e}), mặc định nạp toàn phần.")
+        return None
+
+
+def get_watermark_epoch(spark):
+    """
+    Chuyển đổi mốc watermark hiện tại (order_purchase_timestamp mới nhất trong Bronze orders)
+    sang epoch seconds UTC. Trả về None nếu bảng rỗng hoặc chưa tồn tại.
+    """
+    watermark_str = get_last_watermark(spark)
+    if watermark_str is None:
+        return None
+    try:
+        clean_str = watermark_str.split(".")[0].strip()
+        return datetime.strptime(clean_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except Exception as e:
+        print(f"[METRICS WARNING] Không thể parse watermark '{watermark_str}' sang epoch UTC: {e}")
         return None
 
 
@@ -128,7 +145,7 @@ def build_postgres_query(table_name, last_watermark=None):
 
     # 1. Bảng giao dịch gốc điều phối dòng chảy: orders
     if table_name == "orders":
-        return f"(SELECT * FROM public.orders WHERE order_purchase_timestamp > '{last_watermark}') AS src_orders"
+        return f"(SELECT * FROM public.orders WHERE order_purchase_timestamp >= '{last_watermark}') AS src_orders"
 
     # 2. Các bảng chi tiết giao dịch liên kết trực tiếp qua order_id
     if table_name in ("order_items", "order_payments", "order_reviews"):
@@ -136,7 +153,7 @@ def build_postgres_query(table_name, last_watermark=None):
             f"(SELECT * FROM public.{table_name} "
             f"WHERE order_id IN ("
             f"    SELECT order_id FROM public.orders "
-            f"    WHERE order_purchase_timestamp > '{last_watermark}'"
+            f"    WHERE order_purchase_timestamp >= '{last_watermark}'"
             f")) AS src_{table_name}"
         )
 
@@ -145,7 +162,7 @@ def build_postgres_query(table_name, last_watermark=None):
         return (
             f"(SELECT DISTINCT c.* FROM public.customers c "
             f"JOIN public.orders o ON c.customer_id = o.customer_id "
-            f"WHERE o.order_purchase_timestamp > '{last_watermark}') AS src_customers"
+            f"WHERE o.order_purchase_timestamp >= '{last_watermark}') AS src_customers"
         )
 
     # 4. Bảng Master Data: products (Nối qua order_items của các đơn hàng mới)
@@ -154,7 +171,7 @@ def build_postgres_query(table_name, last_watermark=None):
             f"(SELECT DISTINCT p.* FROM public.products p "
             f"JOIN public.order_items oi ON p.product_id = oi.product_id "
             f"JOIN public.orders o ON oi.order_id = o.order_id "
-            f"WHERE o.order_purchase_timestamp > '{last_watermark}') AS src_products"
+            f"WHERE o.order_purchase_timestamp >= '{last_watermark}') AS src_products"
         )
 
     # 5. Bảng Master Data: sellers (Nối qua order_items của các đơn hàng mới)
@@ -163,7 +180,7 @@ def build_postgres_query(table_name, last_watermark=None):
             f"(SELECT DISTINCT s.* FROM public.sellers s "
             f"JOIN public.order_items oi ON s.seller_id = oi.seller_id "
             f"JOIN public.orders o ON oi.order_id = o.order_id "
-            f"WHERE o.order_purchase_timestamp > '{last_watermark}') AS src_sellers"
+            f"WHERE o.order_purchase_timestamp >= '{last_watermark}') AS src_sellers"
         )
 
     # 6. Bảng tham chiếu tĩnh: Mặc định đọc nguyên bảng
@@ -261,9 +278,14 @@ def execute_ingestion_cycle(spark, selected_tables=None):
         print(" Mốc Watermark hiện tại : Chưa có (Nạp khởi tạo ban đầu)")
     print("=======================================================")
 
-    # 1. CHANGE DATA GATEKEEPER: Kiểm tra xem có đơn hàng mới nào không
+    # 1. CHANGE DATA GATEKEEPER: Kiểm tra xem có đơn hàng mới nào không (khử trùng biên >= watermark)
     if last_watermark is not None and "orders" in tables_to_ingest:
         test_orders = read_postgres_table(spark, "orders", last_watermark)
+        orders_path = f"{BRONZE_BASE_PATH}/orders"
+        if is_delta_table(spark, orders_path):
+            pk_cols = TABLE_PRIMARY_KEYS["orders"]
+            existing_order_keys = spark.read.format("delta").load(orders_path).select(pk_cols).distinct()
+            test_orders = test_orders.join(existing_order_keys, on=pk_cols, how="left_anti")
         new_orders_count = test_orders.count()
         if new_orders_count == 0:
             print("\n🟢 [CHANGE GATEKEEPER] Dữ liệu Bronze đã hoàn toàn đồng bộ với PostgreSQL.")
@@ -273,7 +295,14 @@ def execute_ingestion_cycle(spark, selected_tables=None):
                 {"table": t, "source_rows": 0, "bronze_total": get_table_count(spark, f"{BRONZE_BASE_PATH}/{t}")}
                 for t in tables_to_ingest
             ]
-            push_bronze_metrics(synced_results, duration_seconds=time.time() - cycle_start)
+            watermark_epoch = get_watermark_epoch(spark)
+            delta_stats = collect_delta_storage_stats(spark, BRONZE_BASE_PATH, tables_to_ingest)
+            push_bronze_metrics(
+                synced_results,
+                duration_seconds=time.time() - cycle_start,
+                watermark_epoch=watermark_epoch,
+                delta_stats=delta_stats,
+            )
             return {"synced": True, "new_records": 0}
 
     results = []
@@ -371,7 +400,14 @@ def execute_ingestion_cycle(spark, selected_tables=None):
     print(f" Tổng số bản ghi mới nạp vào Lakehouse: {total_new_rows:,} dòng.")
     print("=======================================================\n")
 
-    push_bronze_metrics(results, duration_seconds=time.time() - cycle_start)
+    watermark_epoch = get_watermark_epoch(spark)
+    delta_stats = collect_delta_storage_stats(spark, BRONZE_BASE_PATH, tables_to_ingest)
+    push_bronze_metrics(
+        results,
+        duration_seconds=time.time() - cycle_start,
+        watermark_epoch=watermark_epoch,
+        delta_stats=delta_stats,
+    )
 
 
 # =========================================================

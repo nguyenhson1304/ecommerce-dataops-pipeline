@@ -1,7 +1,7 @@
 import argparse
 import time
 from pyspark.sql import SparkSession, Window
-from metrics_pusher import push_layer_metrics
+from metrics_pusher import collect_delta_storage_stats, push_layer_metrics
 from pyspark.sql.functions import (
     avg,
     coalesce,
@@ -35,6 +35,7 @@ def create_spark_session():
         .appName("OlistGoldTransformation")
         .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+        .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()
     )
 
@@ -60,6 +61,9 @@ def write_gold_table(df, table_name):
 
 
 def validate_primary_key(df, table_name, primary_keys):
+    if df.isEmpty():
+        raise RuntimeError(f"{table_name}: output DataFrame is empty (0 rows)")
+
     null_condition = None
     for key in primary_keys:
         condition = col(key).isNull()
@@ -90,7 +94,7 @@ def transform_dim_customers(spark):
 
     customers = read_silver_table(spark, "customers")
 
-    # Tính tọa độ tâm (Centroid) đại diện cho từng vùng zip code để tránh fan-out
+    # Đảm bảo 1 tọa độ tâm / zip code để tránh fan-out
     geolocation = (
         read_silver_table(spark, "geolocation")
         .groupBy("geolocation_zip_code_prefix")
@@ -138,15 +142,8 @@ def transform_dim_products(spark):
     df_gold = (
         products.select(
             col("product_id"),
-            coalesce(
-                col("product_category_name_english"),
-                col("product_category_name"),
-                lit("Unknown")
-            ).alias("product_category_name"),
-            coalesce(
-                col("product_category_name_english"),
-                lit("Unknown")
-            ).alias("product_category_name_english"),
+            coalesce(col("product_category_name"), lit("unknown")).alias("product_category_name"),
+            coalesce(col("product_category_name_english"), lit("unknown")).alias("product_category_name_english"),
             col("product_name_lenght").cast("int").alias("product_name_length"),
             col("product_description_lenght").cast("int").alias("product_description_length"),
             col("product_photos_qty").cast("int"),
@@ -174,7 +171,7 @@ def transform_dim_sellers(spark):
 
     sellers = read_silver_table(spark, "sellers")
 
-    # Tính tọa độ tâm (Centroid) đại diện cho từng vùng zip code người bán
+    # Đảm bảo 1 tọa độ tâm / zip code để tránh fan-out
     geolocation = (
         read_silver_table(spark, "geolocation")
         .groupBy("geolocation_zip_code_prefix")
@@ -216,7 +213,7 @@ def transform_dim_sellers(spark):
 def transform_dim_date(spark):
     print("\n[START] Gold dim_date")
 
-    # 1. Dải ngày từ 2015 đến 2020 tránh lỗi Orphan Key cho các đơn giao trễ sang 2019
+    # 1. Dải ngày từ 2016 đến 2018 khớp giai đoạn giao dịch của bộ dữ liệu Olist (1.096 ngày + 1 dòng Unknown = 1.097 dòng)
     df = spark.sql("""
         SELECT explode(
             sequence(
@@ -287,14 +284,22 @@ def transform_fact_orders(spark):
     print("\n[START] Gold fact_orders")
 
     orders = read_silver_table(spark, "orders")
+    required_dq_cols = {"_dq_is_verified", "_dq_issues"}
+    missing_dq_cols = sorted(required_dq_cols - set(orders.columns))
+    if missing_dq_cols:
+        raise RuntimeError(
+            f"silver/orders is missing required DQ column(s): {missing_dq_cols}. "
+            "Please re-run 02_transform_silver.py --table orders."
+        )
+
     payments = read_silver_table(spark, "order_payments")
     reviews = read_silver_table(spark, "order_reviews")
 
-    # 1. Gom nhóm thanh toán: đảm bảo đúng 1 dòng / order_id
+    # 1. Gom nhóm thanh toán: đảm bảo đúng 1 dòng / order_id (decimal(18,2) nhất quán với Silver)
     payments_agg = (
         payments.groupBy("order_id")
         .agg(
-            spark_sum(col("payment_value").cast("double")).alias("total_payment_value"),
+            spark_sum(col("payment_value").cast("decimal(18,2)")).alias("total_payment_value"),
             spark_max(col("payment_installments").cast("int")).alias("payment_installments_max")
         )
     )
@@ -347,11 +352,16 @@ def transform_fact_orders(spark):
             when(col("delivery_delay_days").isNull(), lit(None).cast("boolean"))
             .otherwise(col("delivery_delay_days") > 0)
         )
+        .withColumn(
+            "is_revenue_order",
+            ~col("order_status").isin("canceled", "unavailable")
+        )
         .select(
             "order_id",
             "customer_id",
             "order_purchase_date_key",
             "order_status",
+            "is_revenue_order",
             "order_purchase_timestamp",
             "order_approved_at",
             "order_delivered_carrier_date",
@@ -362,7 +372,9 @@ def transform_fact_orders(spark):
             "is_delayed",
             "total_payment_value",
             "payment_installments_max",
-            "review_score"
+            "review_score",
+            "_dq_is_verified",
+            "_dq_issues"
         )
         .withColumn("_gold_updated_at", current_timestamp())
     )
@@ -385,7 +397,7 @@ def transform_fact_order_items(spark):
 
     orders = (
         read_silver_table(spark, "orders")
-        .select("order_id", "order_purchase_timestamp")
+        .select("order_id", "order_purchase_timestamp", "order_status")
         .withColumn(
             "order_purchase_date_key",
             coalesce(
@@ -393,21 +405,33 @@ def transform_fact_order_items(spark):
                 lit(-1)
             )
         )
-        .select("order_id", "order_purchase_date_key")
+        .withColumn(
+            "is_revenue_order",
+            ~col("order_status").isin("canceled", "unavailable")
+        )
+        .select("order_id", "order_purchase_date_key", "order_status", "is_revenue_order")
     )
 
     df_gold = (
         items
         .join(orders, on="order_id", how="inner")
-        .withColumn("price", col("price").cast("double"))
-        .withColumn("freight_value", col("freight_value").cast("double"))
-        .withColumn("total_item_value", col("price") + col("freight_value"))
+        .withColumn("price", col("price").cast("decimal(18,2)"))
+        .withColumn("freight_value", col("freight_value").cast("decimal(18,2)"))
+        .withColumn(
+            "total_item_value",
+            (
+                coalesce(col("price"), lit(0).cast("decimal(18,2)"))
+                + coalesce(col("freight_value"), lit(0).cast("decimal(18,2)"))
+            ).cast("decimal(18,2)")
+        )
         .select(
             "order_id",
             "order_item_id",
             "product_id",
             "seller_id",
             "order_purchase_date_key",
+            "order_status",
+            "is_revenue_order",
             "shipping_limit_date",
             "price",
             "freight_value",
@@ -481,7 +505,8 @@ if __name__ == "__main__":
             t: spark.read.format("delta").load(f"{GOLD_BASE_PATH}/{t}").count()
             for t in gold_tables
         }
-        push_layer_metrics("gold", "transform_gold", table_counts, elapsed_seconds)
+        delta_stats = collect_delta_storage_stats(spark, GOLD_BASE_PATH, gold_tables)
+        push_layer_metrics("gold", "transform_gold", table_counts, elapsed_seconds, delta_stats=delta_stats)
         # ---------------------------------------------------------------
 
         print("\n==========================================")
