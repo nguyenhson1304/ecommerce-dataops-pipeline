@@ -39,32 +39,133 @@ GOLD_VIEWS = [
     "vw_dq_order_issues",
 ]
 
-# Cột khớp 100% với transform_fact_orders trong spark_scripts/03_transform_gold.py
-# Thay cột ARRAY _dq_issues bằng dq_issues_text (VARCHAR) và dq_issue_count (INTEGER/BIGINT)
+# View Power BI cấp đơn hàng: giữ nguyên 20 cột gốc + bổ sung các thuộc tính phân nhóm
+# phục vụ trực tiếp Trang 1 (nhom_gia_tri_don) và Trang 2 (is_valid_ops, late_01,
+# tinh_trang_giao, cau_truc_don, nhom_thoi_gian_cho) mà không cần tạo Calculated Column trên BI.
 CREATE_VW_FACT_ORDERS_BI_SQL = """
 CREATE OR REPLACE VIEW delta.gold.vw_fact_orders_bi AS
+WITH item_agg AS (
+    SELECT
+        fi.order_id,
+        COUNT(*) AS item_count,
+        COUNT(DISTINCT fi.seller_id) AS seller_count,
+        CAST(SUM(fi.price) AS DECIMAL(28, 2)) AS order_price
+    FROM delta.gold.fact_order_items fi
+    GROUP BY fi.order_id
+),
+base AS (
+    SELECT
+        o.order_id,
+        o.customer_id,
+        o.order_purchase_date_key,
+        o.order_status,
+        o.is_revenue_order,
+        o.order_purchase_timestamp,
+        o.order_approved_at,
+        o.order_delivered_carrier_date,
+        o.order_delivered_customer_date,
+        o.order_estimated_delivery_date,
+        o.delivery_actual_duration_days,
+        o.delivery_delay_days,
+        o.is_delayed,
+        o.total_payment_value,
+        o.payment_installments_max,
+        o.review_score,
+        o._dq_is_verified,
+        NULLIF(array_join(o._dq_issues, ', '), '') AS dq_issues_text,
+        COALESCE(cardinality(o._dq_issues), 0) AS dq_issue_count,
+        o._gold_updated_at,
+        ia.item_count,
+        ia.seller_count,
+        ia.order_price,
+        (
+            o.order_status = 'delivered'
+            AND o._dq_is_verified = TRUE
+            AND o.order_approved_at IS NOT NULL
+            AND o.order_delivered_carrier_date IS NOT NULL
+            AND o.order_delivered_customer_date IS NOT NULL
+        ) AS is_valid_ops,
+        CASE
+            WHEN o.order_status = 'delivered'
+                 AND o._dq_is_verified = TRUE
+                 AND o.order_approved_at IS NOT NULL
+                 AND o.order_delivered_carrier_date IS NOT NULL
+                 AND o.order_delivered_customer_date IS NOT NULL
+            THEN CAST(date_diff(
+                'day',
+                CAST(o.order_purchase_timestamp AT TIME ZONE 'UTC' AS DATE),
+                CAST(o.order_delivered_customer_date AT TIME ZONE 'UTC' AS DATE)
+            ) AS INTEGER)
+            ELSE NULL
+        END AS actual_days
+    FROM delta.gold.fact_orders o
+    LEFT JOIN item_agg ia
+        ON o.order_id = ia.order_id
+)
 SELECT
-    order_id,
-    customer_id,
-    order_purchase_date_key,
-    order_status,
-    is_revenue_order,
-    order_purchase_timestamp,
-    order_approved_at,
-    order_delivered_carrier_date,
-    order_delivered_customer_date,
-    order_estimated_delivery_date,
-    delivery_actual_duration_days,
-    delivery_delay_days,
-    is_delayed,
-    total_payment_value,
-    payment_installments_max,
-    review_score,
-    _dq_is_verified,
-    NULLIF(array_join(_dq_issues, ', '), '') AS dq_issues_text,
-    COALESCE(cardinality(_dq_issues), 0) AS dq_issue_count,
-    _gold_updated_at
-FROM delta.gold.fact_orders
+    b.order_id,
+    b.customer_id,
+    b.order_purchase_date_key,
+    b.order_status,
+    b.is_revenue_order,
+    b.order_purchase_timestamp,
+    b.order_approved_at,
+    b.order_delivered_carrier_date,
+    b.order_delivered_customer_date,
+    b.order_estimated_delivery_date,
+    b.delivery_actual_duration_days,
+    b.delivery_delay_days,
+    b.is_delayed,
+    b.total_payment_value,
+    b.payment_installments_max,
+    b.review_score,
+    b._dq_is_verified,
+    b.dq_issues_text,
+    b.dq_issue_count,
+    b._gold_updated_at,
+    b.item_count,
+    b.seller_count,
+    b.order_price,
+    b.is_valid_ops,
+    b.actual_days,
+    CASE
+        WHEN b.is_valid_ops = TRUE THEN
+            CASE WHEN b.is_delayed = TRUE THEN 1 ELSE 0 END
+        ELSE NULL
+    END AS late_01,
+    CASE
+        WHEN b.is_valid_ops = TRUE THEN
+            CASE WHEN b.is_delayed = TRUE THEN 'Trễ' ELSE 'Đúng hạn' END
+        ELSE NULL
+    END AS tinh_trang_giao,
+    CASE
+        WHEN b.item_count IS NULL THEN NULL
+        WHEN b.item_count = 1 THEN '1. Một món'
+        WHEN b.seller_count = 1 THEN '2. Nhiều món, 1 seller'
+        ELSE '3. Nhiều seller'
+    END AS cau_truc_don,
+    CASE
+        WHEN b.is_valid_ops = TRUE THEN
+            CASE
+                WHEN b.actual_days <= 7 THEN '1. 0-7 ngày'
+                WHEN b.actual_days <= 14 THEN '2. 8-14 ngày'
+                WHEN b.actual_days <= 21 THEN '3. 15-21 ngày'
+                ELSE '4. Trên 21 ngày'
+            END
+        ELSE NULL
+    END AS nhom_thoi_gian_cho,
+    CASE
+        WHEN b.is_revenue_order = TRUE AND b.order_price IS NOT NULL AND b.order_price > 0 THEN
+            CASE
+                WHEN b.order_price <= 50 THEN '1. Dưới 50 BRL'
+                WHEN b.order_price <= 100 THEN '2. 50–100 BRL'
+                WHEN b.order_price <= 200 THEN '3. 100–200 BRL'
+                WHEN b.order_price <= 500 THEN '4. 200–500 BRL'
+                ELSE '5. Trên 500 BRL'
+            END
+        ELSE NULL
+    END AS nhom_gia_tri_don
+FROM base b
 """.strip()
 
 CREATE_VW_DQ_ORDER_ISSUES_SQL = """
