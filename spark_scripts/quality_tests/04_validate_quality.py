@@ -209,6 +209,28 @@ def run_business_anomaly_audit(df, total_orders: int) -> dict:
     }
 
 
+def print_business_trust_report(dq_summary: dict):
+    """
+    Prints the 4 Grafana 'Data Quality & Business Trust' panels cleanly to stdout:
+      1. Silver Hard Gate Status
+      2. Verified Orders Rate (%)
+      3. Unverified Orders Count
+      4. Business Anomalies by Issue Code
+    """
+    gate_status = "PASSED" if dq_summary["gate_passed"] else "FAILED"
+    print("\n======================================================================")
+    print("                   DATA QUALITY & BUSINESS TRUST                      ")
+    print("======================================================================")
+    print(f"Silver Hard Gate Status   : {gate_status}")
+    print(f"Verified Orders Rate (%)  : {dq_summary['verified_rate']:.1f}%")
+    print(f"Unverified Orders Count   : {dq_summary['unverified_orders']}")
+    print("----------------------------------------------------------------------")
+    print("Business Anomalies by Issue Code:")
+    for code in sorted(dq_summary["anomaly_counts"].keys()):
+        print(f"  - {code:<26}: {dq_summary['anomaly_counts'][code]}")
+    print("======================================================================")
+
+
 def main():
     start_time = time.time()
 
@@ -304,6 +326,7 @@ def main():
                     f"(Invalid rows: {f['unexpected_count']})"
                 )
         print("======================================================================")
+        print_business_trust_report(dq_summary)
     except Exception as exc:
         gate_passed = False
         dq_summary["gate_passed"] = False
