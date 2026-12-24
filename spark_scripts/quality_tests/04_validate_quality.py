@@ -3,9 +3,9 @@
 Data Quality Gate & Business Anomaly Audit for Olist E-Commerce Lakehouse.
 
 Thiết kế:
-- Cổng DQ CHỈ chạy 1 lần duy nhất sau tầng Silver trên bảng `silver.orders`.
-- Bước A (Hard Gate - Great Expectations): kiểm tra bảng không rỗng (`table_not_empty`)
-  và 2 bất biến thời gian tuyệt đối. Vi phạm >= 1 dòng (hoặc bảng rỗng) -> FAIL và dừng
+- Bước 0 (Schema & Domain Contract - Great Expectations): kiểm tra 30 quy tắc trên 9 bảng Silver.
+- Bước A (Hard Gate - Great Expectations): kiểm tra bảng `silver.orders` không rỗng (`table_not_empty`)
+  và 2 bất biến thời gian tuyệt đối. Vi phạm >= 1 dòng ở Bước 0 hoặc Bước A -> FAIL và dừng
   pipeline (exit code 1).
 - Bước B (Business Anomaly Audit - Non-blocking): thống kê 6 mã lỗi nghiệp vụ và kiểm tra
   tính nhất quán của cặp cờ (`_dq_is_verified`, `_dq_issues`) do tầng Silver gắn, KHÔNG dừng
@@ -27,6 +27,7 @@ from expectations_config import (
     BUSINESS_ANOMALY_CODES,
     HARD_GATE_INVARIANTS,
     HARD_GATE_RULES,
+    SILVER_EXPECTATIONS,
 )
 
 # Allow importing metrics_pusher from parent directory (/opt/spark/spark_scripts)
@@ -51,9 +52,65 @@ def create_spark_session() -> SparkSession:
     )
 
 
+def run_silver_expectations(spark: SparkSession, layer: str) -> tuple:
+    """
+    Bước 0 — Kiểm tra 30 quy tắc Great Expectations trên toàn bộ 9 bảng Silver.
+    Trả về (all_passed: bool, summary_results: list).
+    """
+    print("\n---> [STEP 0] GREAT EXPECTATIONS — 9 Silver Tables (30 rules)")
+    summary_results = []
+    all_passed = True
+
+    for table_name, rules in SILVER_EXPECTATIONS.items():
+        table_path = f"s3a://lakehouse/{layer}/{table_name}"
+        print(f"\n---> [VALIDATING] Table: {layer}.{table_name} ({table_path})")
+
+        df_tbl = spark.read.format("delta").load(table_path)
+        total_records = df_tbl.count()
+        print(f"     Total records scanned: {total_records:,}")
+
+        gx_df = SparkDFDataset(df_tbl)
+        failed_rules = []
+
+        for rule in rules:
+            func_name = rule["type"]
+            kwargs = rule["kwargs"]
+            result = getattr(gx_df, func_name)(**kwargs)
+
+            is_success = bool(result.success)
+            status = "PASSED" if is_success else "FAILED"
+            col_name = kwargs.get("column") or (
+                ", ".join(kwargs.get("column_list", [])) if "column_list" in kwargs else "table-level"
+            )
+            print(f"     * {func_name:<42} | col: {col_name:<28} -> [{status}]")
+
+            if not is_success:
+                unexpected_count = result.result.get("unexpected_count", "N/A")
+                failed_rules.append({
+                    "rule_id": func_name,
+                    "flag_col": col_name,
+                    "unexpected_count": unexpected_count,
+                })
+
+        table_passed = len(failed_rules) == 0
+        if not table_passed:
+            all_passed = False
+
+        summary_results.append({
+            "layer": layer,
+            "table": table_name,
+            "total_records": total_records,
+            "total_rules": len(rules),
+            "success": table_passed,
+            "failed_rules": failed_rules,
+        })
+
+    return all_passed, summary_results
+
+
 def run_hard_gate(df, table_name: str) -> tuple:
     """
-    Bước A — Hard Gate bằng Great Expectations SparkDFDataset.
+    Bước A — Hard Gate bằng Great Expectations SparkDFDataset trên silver.orders.
     Trả về (gate_passed: bool, hard_gate_violations: dict, failed_rules: list).
     """
     df_check = (
@@ -172,33 +229,6 @@ def run_business_anomaly_audit(df, total_orders: int) -> dict:
         if code is not None:
             anomaly_counts[code] = int(row["count"])
 
-    print(
-        f"     Total orders: {total_orders:,} | Verified: {verified_orders:,} "
-        f"| Unverified: {unverified_orders:,} | Null flags: {null_flag_rows:,} "
-        f"| Inconsistent flags: {inconsistent_flag_rows:,} | Verified rate: {verified_rate:.4f}%"
-    )
-    print(
-        f"     {'Issue Code':<26} | {'Orders':>8} | {'Rate %':>8} | {'Baseline':>8} | Description"
-    )
-    print("     " + "-" * 105)
-    for code in BUSINESS_ANOMALY_CODES:
-        count = anomaly_counts.get(code, 0)
-        rate_pct = (count / total_orders) * 100.0 if total_orders > 0 else 0.0
-        meta = BUSINESS_ANOMALY_CATALOG[code]
-        print(
-            f"     {code:<26} | {count:>8,} | {rate_pct:>7.4f}% | "
-            f"{meta['baseline_count']:>8,} | {meta['description']}"
-        )
-
-    unknown_codes = [c for c in anomaly_counts if c not in BUSINESS_ANOMALY_CATALOG]
-    for code in unknown_codes:
-        count = anomaly_counts[code]
-        rate_pct = (count / total_orders) * 100.0 if total_orders > 0 else 0.0
-        print(
-            f"     {code:<26} | {count:>8,} | {rate_pct:>7.4f}% | "
-            f"{'N/A':>8} | [UNCATALOGED] Unknown issue code"
-        )
-
     return {
         "verified_orders": verified_orders,
         "unverified_orders": unverified_orders,
@@ -211,11 +241,7 @@ def run_business_anomaly_audit(df, total_orders: int) -> dict:
 
 def print_business_trust_report(dq_summary: dict):
     """
-    Prints the 4 Grafana 'Data Quality & Business Trust' panels cleanly to stdout:
-      1. Silver Hard Gate Status
-      2. Verified Orders Rate (%)
-      3. Unverified Orders Count
-      4. Business Anomalies by Issue Code
+    Prints the 4 Grafana 'Data Quality & Business Trust' panels cleanly to stdout.
     """
     gate_status = "PASSED" if dq_summary["gate_passed"] else "FAILED"
     print("\n======================================================================")
@@ -235,7 +261,7 @@ def main():
     start_time = time.time()
 
     parser = argparse.ArgumentParser(
-        description="Run Silver Data Quality Gate & Business Anomaly Audit on silver.orders"
+        description="Run Silver Data Quality Gate (9 tables GE + Invariants) & Business Anomaly Audit"
     )
     parser.add_argument("--layer", type=str, default="silver", choices=["silver"])
     args = parser.parse_args()
@@ -263,7 +289,11 @@ def main():
     spark.sparkContext.setLogLevel("WARN")
 
     df = None
+    ge_summary_results = []
     try:
+        # Bước 0: Great Expectations trên cả 9 bảng Silver (30 quy tắc)
+        ge_passed, ge_summary_results = run_silver_expectations(spark, layer)
+
         print(f"\n---> [READING] Table: {table_name} ({table_path})")
         df = spark.read.format("delta").load(table_path)
 
@@ -284,23 +314,24 @@ def main():
         df = df.cache()
         total_orders = df.count()
         dq_summary["total_orders"] = total_orders
-        print(f"     Total records scanned: {total_orders:,}")
 
         if total_orders == 0:
-            gate_passed = False
+            inv_passed = False
             hard_gate_violations = {rule: 0 for rule in HARD_GATE_RULES}
             hard_gate_violations["table_not_empty"] = 1
-            failed_rules = [{
+            inv_failed_rules = [{
                 "rule_id": "table_not_empty",
                 "flag_col": table_name,
                 "unexpected_count": 0,
             }]
+            gate_passed = False
             dq_summary["gate_passed"] = False
             dq_summary["hard_gate_violations"] = hard_gate_violations
         else:
-            gate_passed, hard_gate_violations, failed_rules = run_hard_gate(df, table_name)
+            inv_passed, hard_gate_violations, inv_failed_rules = run_hard_gate(df, table_name)
             audit_summary = run_business_anomaly_audit(df, total_orders)
 
+            gate_passed = ge_passed and inv_passed
             dq_summary = {
                 "gate_passed": gate_passed,
                 "total_orders": total_orders,
@@ -316,13 +347,23 @@ def main():
         print("\n======================================================================")
         print("                 DATA QUALITY TESTING SUMMARY REPORT                  ")
         print("======================================================================")
-        mark = "PASS" if gate_passed else "FAIL"
-        # Format khớp regex parse cảnh báo tại dags/telegram_alert.py (dòng 118-125)
-        print(f"Table: {table_name} | Rows: {total_orders:,} | Status: [{mark}]")
-        if not gate_passed:
-            for f in failed_rules:
+        for res in ge_summary_results:
+            mark = "PASS" if res["success"] else "FAIL"
+            full_name = f"{res['layer']}.{res['table']}"
+            print(
+                f"Table: {full_name:<35} | Rows: {res['total_records']:<10,} | "
+                f"Rules: {res['total_rules']:<2} | Status: [{mark}]"
+            )
+            if not res["success"]:
+                for f in res["failed_rules"]:
+                    print(
+                        f"   [!] Violated: {f['rule_id']} on '{f['flag_col']}' "
+                        f"(Invalid rows: {f['unexpected_count']})"
+                    )
+        if not inv_passed:
+            for f in inv_failed_rules:
                 print(
-                    f"   [!] Violated: {f['rule_id']} on '{f['flag_col']}' "
+                    f"   [!] Invariant Violated: {f['rule_id']} on '{f['flag_col']}' "
                     f"(Invalid rows: {f['unexpected_count']})"
                 )
         print("======================================================================")
@@ -348,7 +389,7 @@ def main():
         print("\n[ALERT] Data Quality Hard Gate FAILED! Halting pipeline...")
         sys.exit(1)
     else:
-        print(f"\n[SUCCESS] Data Quality Hard Gate PASSED for '{table_name}'!")
+        print(f"\n[SUCCESS] All Data Quality Hard Gates PASSED for layer='{layer}'!")
         sys.exit(0)
 
 

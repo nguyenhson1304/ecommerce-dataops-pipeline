@@ -1095,7 +1095,7 @@
         "y": 53
       },
       "id": 19,
-      "title": "Infrastructure measures (optional)",
+      "title": "Infrastructure measures",
       "type": "row"
     },
     {
@@ -1146,6 +1146,7 @@
               "mode": "area"
             }
           },
+          "max": 100,
           "min": 0,
           "thresholds": {
             "mode": "absolute",
@@ -1259,6 +1260,8 @@
               "mode": "area"
             }
           },
+          "max": 100,
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -1314,7 +1317,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "(\r\n  container_memory_usage_bytes{id=\"/docker\"}\r\n  /\r\n  on() group_left() machine_memory_bytes\r\n) * 100",
+          "expr": "(container_memory_working_set_bytes{id=\"/docker\"} / on() group_left() machine_memory_bytes) * 100",
           "legendFormat": "Docker Stack RAM",
           "range": true,
           "refId": "A"
@@ -1352,6 +1355,6 @@
   "timezone": "browser",
   "title": "Unified Dashboard",
   "uid": "adpcvvl",
-  "version": 22,
+  "version": 26,
   "weekStart": ""
 }
