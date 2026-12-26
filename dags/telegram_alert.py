@@ -120,7 +120,7 @@ def _extract_failure_details_from_log(ti, default_msg: str) -> tuple:
             current_table = m_tbl.group(1)
         m_viol = re.search(r"\[\!\]\s+Violated:\s+(.+)", line)
         if m_viol:
-            detail = m_viol.group(1).strip()
+            detail = m_viol.group(1).strip().replace("`", "'")
             tbl_str = f"• *Bảng vi phạm:* `{current_table}`\n" if current_table else ""
             dq_violations.append(f"{tbl_str}  ⚠️ *Luật:* `{detail}`")
 
@@ -281,16 +281,16 @@ def _check_docker_resource_red_alerts(duration_sec: float) -> list:
         )
         peak_cpu = _query_prometheus_metric(fallback_cpu)
 
-    # 2. Truy vấn Đỉnh Memory Usage (%) theo Panel 13 trên Grafana
+    # 2. Truy vấn Đỉnh Memory Working Set (%) khớp 100% với Panel trên Grafana (loại bỏ page cache)
     mem_query = (
-        f'max_over_time(((container_memory_usage_bytes{{id="/docker"}} '
+        f'max_over_time(((container_memory_working_set_bytes{{id="/docker"}} '
         f'/ on() group_left() machine_memory_bytes) * 100)[{window_sec}s:15s])'
     )
     peak_mem = _query_prometheus_metric(mem_query)
     # Fallback nếu id="/docker" không có kết quả
     if peak_mem is None:
         fallback_mem = (
-            f'max_over_time(((sum(container_memory_usage_bytes{{container_label_com_docker_compose_project=~".+"}}) '
+            f'max_over_time(((sum(container_memory_working_set_bytes{{container_label_com_docker_compose_project=~".+"}}) '
             f'/ on() group_left() machine_memory_bytes) * 100)[{window_sec}s:15s])'
         )
         peak_mem = _query_prometheus_metric(fallback_mem)

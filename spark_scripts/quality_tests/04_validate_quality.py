@@ -361,9 +361,14 @@ def main():
                         f"(Invalid rows: {f['unexpected_count']})"
                     )
         if not inv_passed:
+            # Format khớp regex parse cảnh báo tại dags/telegram_alert.py (dòng 118-125)
+            print(
+                f"Table: {table_name:<35} | Rows: {total_orders:<10,} | "
+                f"Rules: {len(HARD_GATE_RULES):<2} | Status: [FAIL]"
+            )
             for f in inv_failed_rules:
                 print(
-                    f"   [!] Invariant Violated: {f['rule_id']} on '{f['flag_col']}' "
+                    f"   [!] Violated: {f['rule_id']} on '{f['flag_col']}' "
                     f"(Invalid rows: {f['unexpected_count']})"
                 )
         print("======================================================================")
